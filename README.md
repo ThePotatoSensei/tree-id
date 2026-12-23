@@ -3,8 +3,9 @@
 A small web app that identifies a tree from photos. It asks two services,
 [Pl@ntNet](https://plantnet.org/) and [FlorID](https://florid.ch/), and combines
 their answers. The best match comes first, with its confidence, pictures, height and
-how to recognise it. Swipe for up to four other candidates. Every tree is saved in a
-library on the device. In English and Italian.
+how to recognise it. Swipe for up to four other candidates, or compare two side by side.
+Every tree is saved in a library on the device, and there's a guide to 60 common trees.
+In English and Italian.
 
 It works best with a close-up of one leaf.
 
@@ -43,9 +44,14 @@ Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.
 | `src/page.html` | The app itself |
 | `src/texts.js` | Its texts in both languages |
 | `src/trees.txt` | The field guide: height, origin, leaves, trunk and fruits of 60 common trees |
+| `src/pictures.txt` | The pictures of the guide, chosen by hand from Wikimedia Commons |
 | `src/login.html` | The access code page |
 
 The limits that decide when a result counts as certain are at the top of `src/server.py`.
+Each service counts by how much it recognised in the photo, so one that saw nearly nothing
+can't pull down the other.
+
+The server fetches the guide's pictures from Wikimedia once, slowly, and keeps a temporary copy.
 
 ## Credits
 

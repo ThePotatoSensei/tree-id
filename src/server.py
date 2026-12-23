@@ -13,6 +13,7 @@ It uses the settings.json next to this file. Don't publish that file: it holds
 your Pl@ntNet key.
 """
 
+import gzip
 import hashlib
 import hmac
 import html
@@ -24,6 +25,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -36,7 +38,6 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from math import sqrt
 from pathlib import Path
 
 try:
@@ -53,6 +54,7 @@ COMMONS_URL = "https://commons.wikimedia.org/w/api.php"
 WIKIPEDIA_URL = "https://%s.wikipedia.org/api/rest_v1/page/summary/"
 ARTICLE_URL = "https://%s.wikipedia.org/w/api.php"
 GBIF_URL = "https://api.gbif.org/v1/species/"
+AGENT = "TreeID/1.0 (https://github.com/ThePotatoSensei/tree-id; a family's tree identifier)"
 
 UPDATE_URL = os.environ.get("TREE_ID_UPDATE_URL") or (
     "https://raw.githubusercontent.com/ThePotatoSensei/tree-id/main/tree_app.py")
@@ -72,15 +74,18 @@ MAX_BODY = 12 * 1024 * 1024
 SERVER_MODE = os.environ.get("TREE_ID_SERVER") == "1"
 settings = dict(DEFAULTS)
 busy = threading.BoundedSemaphore(4)        # identifications at the same time
+PHOTO_PAUSE = 1.0           # seconds between two pictures asked from Wikimedia
+RESULT = 2                  # goes up when saved results should be counted again
 quota = {"left": None}                      # Pl@ntNet identifications left today, for everyone
 
-# --- When is a result certain enough to show just one tree? ------------------
-# First values, set from very few test photos. Adjust them as you try more.
-SURE_SHARE = 0.75       # the best species' share of the combined result
-SURE_SCORE = 0.50       # at least one service must be this confident
-SURE_ALONE = 0.75       # needed when only one service knows the species
-GENUS_SHARE = 0.60      # share needed to call the genus likely
+# --- How certain is a result? -------------------------------------------------
+# First values, set from few test photos. "Copy test results" in the app's settings
+# gives the real scores of trees you marked, to adjust them with.
+SURE = 0.70             # confidence needed to call the species certain
+GENUS_SURE = 0.55       # the same for the genus
+OPPOSED = 0.30          # a service this confident in another genus casts doubt
 WEAK_SCORE = 0.25       # below this for every genus, the photo shows too little
+TRUST = 1.5             # how fast a service loses its say when it recognises little
 FLOOR = 0.002           # score assumed for a species a service left out
 
 
@@ -89,7 +94,7 @@ FLOOR = 0.002           # score assumed for a species a service left out
 def fetch(url, body=None, content_type=None, timeout=45):
     """Returns (HTTP status or 0, answer). The answer is a dict with "error" on failure."""
     headers = {"Accept": "application/json",
-               "User-Agent": "TreeID/1.0 (personal, non-commercial tree identifier)"}
+               "User-Agent": AGENT}
     if content_type:
         headers["Content-Type"] = content_type
     request = urllib.request.Request(url, data=body, headers=headers)
@@ -122,18 +127,19 @@ def language(wanted):
     return wanted if wanted in LANGUAGES else settings["language"]
 
 
-def ask_plantnet(images, lang):
-    """Returns (list of species, organs seen in the photos, error or None)."""
+def ask_plantnet(images, organs, lang):
+    """Returns (list of species, organs seen in the photos, error or None).
+    `organs` says what each photo shows: leaf, fruit, flower, bark or auto."""
     key = str(settings["plantnet_key"]).strip()
     if not key:
         return [], [], "no key"
     boundary = uuid.uuid4().hex
     body = b""
-    for number, image in enumerate(images, 1):
+    for number, (image, organ) in enumerate(zip(images, organs), 1):
         body += (
-            '--%s\r\nContent-Disposition: form-data; name="organs"\r\n\r\nauto\r\n'
+            '--%s\r\nContent-Disposition: form-data; name="organs"\r\n\r\n%s\r\n'
             '--%s\r\nContent-Disposition: form-data; name="images"; filename="photo%d.jpg"\r\n'
-            "Content-Type: image/jpeg\r\n\r\n" % (boundary, boundary, number)
+            "Content-Type: image/jpeg\r\n\r\n" % (boundary, organ, boundary, number)
         ).encode() + b64decode(image) + b"\r\n"
     body += ("--%s--\r\n" % boundary).encode()
     query = urllib.parse.urlencode({
@@ -153,13 +159,14 @@ def ask_plantnet(images, lang):
             slot = {"habit": "tree", "leaf": "leaf", "bark": "bark", "fruit": "fruit"}.get(image.get("organ"))
             if slot:
                 photos.setdefault(slot, []).append({
-                    "small": image["url"]["m"], "large": image["url"]["o"],
+                    "small": image["url"]["m"], "medium": image["url"]["o"], "large": image["url"]["o"],
                     "credit": image.get("citation", "Pl@ntNet"), "page": "https://identify.plantnet.org/"})
         species.append({
             "name": row["species"]["scientificNameWithoutAuthor"], "score": row["score"],
             "common": row["species"].get("commonNames") or [], "photos": photos,
             "gbif": str((row.get("gbif") or {}).get("id") or "")})
-    organs = [o.get("organ") for o in answer.get("predictedOrgans", [])]
+    seen = [o.get("organ") for o in answer.get("predictedOrgans", [])]
+    organs = [o for o in seen + organs if o and o != "auto"]
     quota["left"] = answer.get("remainingIdentificationRequests")
     return species, organs, None
 
@@ -239,24 +246,6 @@ def pair_synonyms(plantnet, florid):
 
 # --- Combining the two answers -----------------------------------------------
 
-def pool_scores(p, f):
-    """Combines two score tables into shares that add up to 1.
-
-    Anything FlorID has no opinion on (it only knows plants found in Switzerland)
-    keeps the share Pl@ntNet gave it instead of being marked down.
-    """
-    both = {k: sqrt(max(p.get(k, 0), FLOOR) * max(f[k], FLOOR)) for k in f}
-    only_p = {k: v for k, v in p.items() if k not in f}
-    total_p = sum(p.values())
-    part = sum(p.get(k, 0) for k in f) / total_p if total_p else 1
-    if not only_p:
-        part = 1
-    size, rest = sum(both.values()), sum(only_p.values())
-    shares = {k: part * v / size for k, v in both.items()} if size else {}
-    shares.update({k: (1 - part) * v / rest for k, v in only_p.items()} if rest else {})
-    return shares
-
-
 def by_genus(table):
     totals = {}
     for key, value in table.items():
@@ -264,130 +253,173 @@ def by_genus(table):
     return totals
 
 
+def top(table):
+    return max(table, key=table.get) if table else None
+
+
+def strength(table):
+    """How much a service recognised in the photo: the score of its best genus."""
+    return min(1, max(by_genus(table).values(), default=0))
+
+
+def say(p, f):
+    """How much each service counts, adding up to 1. One that recognised nearly
+    nothing says nearly nothing: its low scores are no evidence against a tree."""
+    a, b = strength(p) ** TRUST, strength(f) ** TRUST
+    return (a / (a + b), b / (a + b)) if a + b else (0.5, 0.5)
+
+
+def pool_scores(p, f, weights, agreement):
+    """Combines two score tables into shares that add up to 1.
+
+    "agreement" sharpens the result when both services recognised something.
+    FlorID only knows plants found in Switzerland. The others keep the share that
+    Pl@ntNet gave them, less only when FlorID is confident in something it knows.
+    """
+    wp, wf = weights
+    both = {k: (max(p.get(k, 0), FLOOR) ** wp * max(f[k], FLOOR) ** wf) ** (1 + agreement) for k in f}
+    only_p = {k: v for k, v in p.items() if k not in f}
+    total_p = sum(p.values())
+    known = sum(p.get(k, 0) for k in f) / total_p if total_p else 1
+    voice = wf * min(1, sum(f.values()))
+    part = (wp * known + voice) / (wp + voice) if only_p and wp + voice else 1
+    size, rest = sum(both.values()), sum(only_p.values())
+    shares = {k: part * v / size for k, v in both.items()} if size else {}
+    shares.update({k: (1 - part) * v / rest for k, v in only_p.items()} if rest else {})
+    return shares
+
+
 def combine(plantnet, florid):
-    """First settles the genus, then the species within it."""
+    """First settles the genus, then the species within it. Returns the scores of
+    both services and the confidence in each species, from 0 to 1."""
     p = {r["key"]: r["score"] for r in plantnet}
     f = {}
     for r in florid:
         f[r["key"]] = max(r["score"], f.get(r["key"], 0))
     if not p or not f:
-        alone = p or f
-        total = sum(alone.values()) or 1
-        shares = {k: v / total for k, v in alone.items()}
-        return p, f, shares, by_genus(shares)
-    genera = pool_scores(by_genus(p), by_genus(f))
-    shares = {}
-    for genus, share in genera.items():
-        inside = lambda t: {k: v for k, v in t.items() if k.split()[0] == genus}
-        for key, part in pool_scores(inside(p), inside(f)).items():
-            shares[key] = share * part
-    return p, f, shares, genera
+        return p, f, dict(p or f)
+    same = top(by_genus(p)) == top(by_genus(f))
+    weights, agreement = say(p, f), min(strength(p), strength(f)) if same else 0
+    inside = lambda t, genus: {k: v for k, v in t.items() if k.split()[0] == genus}
+    # What the services left for "something else entirely" lowers every confidence.
+    seen = sum(w * min(1, sum(t.values())) for w, t in zip(weights, (p, f)))
+    seen = 1 - (1 - seen) * (1 - agreement)
+    trust = {}
+    for genus, share in pool_scores(by_genus(p), by_genus(f), weights, agreement).items():
+        for key, part in pool_scores(inside(p, genus), inside(f, genus), weights, agreement).items():
+            trust[key] = seen * share * part
+    return p, f, trust
 
 
-def top(table):
-    return max(table, key=table.get) if table else None
-
-
-def confidences(p, f, shares):
-    """How much to trust each species, from 0 to 1: its share of the combined
-    result, lowered when neither service recognised much in the photo."""
-    strength = min(1, max([*by_genus(p).values(), *by_genus(f).values()]))
-    return {key: share * strength for key, share in shares.items()}
-
-
-def judge(p, f, shares, genera):
+def judge(p, f, trust):
     """Returns "sure", "genus", "unsure" or "weak" for the best species."""
-    best = top(shares)
+    best = top(trust)
     genus = best.split()[0]
-    if max([*by_genus(p).values(), *by_genus(f).values()]) < WEAK_SCORE:
+    if max(strength(p), strength(f)) < WEAK_SCORE:
         return "weak"
-    if not p or not f:
-        return "sure" if (p or f)[best] >= SURE_ALONE else "unsure"
-    if best not in f:
-        # FlorID can't confirm the species, but it mustn't point to another genus.
-        fg = by_genus(f)
-        opposed = max(fg.values()) >= 0.3 and top(fg) != genus
-        if p[best] >= SURE_ALONE and not opposed:
-            return "sure"
-    elif (top(p) == top(f) == best and shares[best] >= SURE_SHARE
-          and max(p[best], f[best]) >= SURE_SCORE):
+    if any(strength(t) >= OPPOSED and top(by_genus(t)) != genus for t in (p, f)):
+        return "unsure"
+    if trust[best] >= SURE:
         return "sure"
-    same_genus = top(by_genus(p)) == genus and top(by_genus(f)) == genus
-    return "genus" if same_genus and genera[genus] >= GENUS_SHARE else "unsure"
+    return "genus" if by_genus(trust)[genus] >= GENUS_SURE else "unsure"
 
 
 def identify(data):
     images = data["images"]
     if not isinstance(images, list) or not 1 <= len(images) <= 5:
         raise ValueError("Send 1 to 5 photos")
+    organs = [o if o in ("leaf", "fruit", "flower", "bark") else "auto" for o in data.get("organs") or []]
+    organs = (organs + ["auto"] * len(images))[:len(images)]
     place = None
     if data.get("lat") is not None and data.get("lon") is not None:
         place = (float(data["lat"]), float(data["lon"]))
     date = data.get("date")
     if date and not re.fullmatch(r"\d{4}-\d\d-\d\d", str(date)):
         raise ValueError("Bad date")
+    lang = language(data.get("lang"))
 
-    plantnet, organs, plantnet_error = ask_plantnet(images, language(data.get("lang")))
+    plantnet, organs, plantnet_error = ask_plantnet(images, organs, lang)
     names = []
     for row in plantnet:
         genus, epithet, hybrid = split_name(row["name"])
         names.append(genus + (" ×" if hybrid else " ") + epithet)     # FlorID's spelling
     florid, florid_error = ask_florid(images, names, place, date)
     pair_synonyms(plantnet, florid)
+    return {"plantnet_error": plantnet_error, "florid_error": florid_error,
+            "organs": organs, "left": quota["left"], **rank(plantnet, florid, lang)}
 
-    result = {"plantnet_error": plantnet_error, "florid_error": florid_error,
-              "organs": organs, "left": quota["left"], "verdict": "none", "trees": []}
-    p, f, shares, genera = combine(plantnet, florid)
-    if not shares:
+
+def rank(plantnet, florid, lang):
+    """The combined result: the best tree always, then up to four that aren't far behind."""
+    result = {"version": RESULT, "verdict": "none", "trees": []}
+    p, f, trust = combine(plantnet, florid)
+    if not trust:
         return result
-    result["verdict"] = judge(p, f, shares, genera)
-    best = top(shares)
+    result["verdict"] = judge(p, f, trust)
+    result["say"] = [round(w, 3) for w in say(p, f)]
+    ranked = sorted(trust, key=trust.get, reverse=True)
+    best = ranked[0]
     result["genus"] = split_name(next(r for r in plantnet + florid if r["key"] == best)["name"])[0]
-
-    # The best one always, then up to four more that aren't far behind.
-    lang, trust = language(data.get("lang")), confidences(p, f, shares)
-    ranked = sorted(shares, key=shares.get, reverse=True)
-    for key in [k for k in ranked if k == best or shares[k] >= max(0.01, 0.06 * shares[best])][:5]:
+    for key in [k for k in ranked if k == best or trust[k] >= max(0.004, 0.06 * trust[best])][:5]:
         a = next((r for r in plantnet if r["key"] == key), None)
         b = next((r for r in florid if r["key"] == key), None)
         result["trees"].append({
-            "name": pretty((a or b)["name"]),
+            "name": pretty((a or b)["name"]), "guide": guide_key(key),
             "common": merge_names(guide_names(key, lang), a["common"] if a else []),
-            "names": (guide_entry(key) or {}).get("names", {}),
             "photos": a["photos"] if a else {},
             "plantnet": p.get(key), "florid": f.get(key),
-            "confidence": round(trust[key], 3)})
+            "confidence": round(min(trust[key], 0.99), 3)})
     listing = lambda t, rows: [
         {"name": pretty(next(r for r in rows if r["key"] == k)["name"]), "score": round(v, 4)}
-        for k, v in sorted(t.items(), key=lambda kv: -kv[1])[:5]]
+        for k, v in sorted(t.items(), key=lambda kv: -kv[1])[:10]]
     result["plantnet_top"], result["florid_top"] = listing(p, plantnet), listing(f, florid)
     return result
 
 
+def recount(data):
+    """Ranks a saved result again, after a change in how the scores are combined."""
+    old = data["result"]
+    details = {t["name"]: t for t in old["trees"]}
+    def rows(service):
+        scores = {r["name"]: r["score"] for r in old.get(service + "_top") or []}
+        scores.update({n: t[service] for n, t in details.items() if t.get(service) is not None})
+        return [{"name": str(n), "score": float(v), "key": key_of(str(n)), "gbif": "",
+                 "common": details.get(n, {}).get("common", []),
+                 "photos": details.get(n, {}).get("photos", {})} for n, v in scores.items()]
+    keep = {k: old.get(k) for k in ("plantnet_error", "florid_error", "organs", "left")}
+    return {**keep, **rank(rows("plantnet"), rows("florid"), language(data.get("lang")))}
+
+
 # --- The field guide -----------------------------------------------------------
 
-def read_guide(text):
-    guide = {}
-    for line in text.splitlines():
-        if line and not line.startswith("#"):
-            key, en, it, height, origin, poison, *rest = line.split("|")
-            parts = ("leaf", "bark", "fruit", "tip")
-            guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "poison": int(poison),
-                          "height": [int(n) for n in height.split("-")],
-                          "en": dict(zip(parts, rest[0::2])), "it": dict(zip(parts, rest[1::2]))}
-    return guide
-
-
+PARTS = ("leaf", "bark", "fruit", "tip")
+CONIFERS = {"abies", "picea", "larix", "pinus", "pseudotsuga", "taxus", "cedrus", "sequoiadendron"}
 OTHER_NAMES = {"aria edulis": "sorbus aria", "platanus acerifolia": "platanus hispanica"}
 
 
-def guide_entry(key):
-    return GUIDE.get(OTHER_NAMES.get(key, key))
+def read_guide(trees, pictures):
+    table = lambda text: [line.split("|") for line in text.splitlines() if line and line[0] != "#"]
+    guide = {}
+    for key, en, it, height, origin, poison, *rest, like in table(trees):
+        genus = key.split()[0]
+        guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "poison": int(poison),
+                      "height": [int(n) for n in height.split("-")], "like": like,
+                      "kind": "conifer" if genus in CONIFERS else "palm" if genus == "trachycarpus" else "broad",
+                      "name": pretty(key.replace(" hispanica", " × hispanica")).capitalize(),
+                      "en": dict(zip(PARTS, rest[0::2])), "it": dict(zip(PARTS, rest[1::2]))}
+    for key, *files in table(pictures):
+        guide[key]["files"] = dict(zip(("tree", "bark", "leaf", "fruit"), files))
+    return guide
+
+
+def guide_key(key):
+    key = OTHER_NAMES.get(key, key)
+    return key if key in GUIDE else None
 
 
 def guide_names(key, lang):
-    entry = guide_entry(key)
-    return [entry["names"].get(lang) or entry["names"]["en"]] if entry else []
+    key = guide_key(key)
+    return [GUIDE[key]["names"].get(lang) or GUIDE[key]["names"]["en"]] if key else []
 
 
 def merge_names(*lists):
@@ -398,53 +430,200 @@ def merge_names(*lists):
     return list(seen.values())[:3]
 
 
+# Wikimedia refuses pictures that are asked for too fast. So this program fetches the
+# guide's pictures slowly, keeps them in a temporary folder and serves them itself.
+album = {"photos": {}, "asked": 0.0, "lock": threading.Lock()}
+PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
+fetching = threading.BoundedSemaphore(2)
+
+
+def photo_id(name):
+    return hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
+def photo_file(wanted, tries=2):
+    """The bytes of a picture of the guide, or None."""
+    name = next((n for n in album["photos"] if photo_id(n) == wanted), None)
+    path = PHOTO_FOLDER / (wanted + ".jpg")
+    if path.is_file():
+        return path.read_bytes()
+    if not name:
+        return None
+    with fetching:
+        for attempt in range(tries):
+            if path.is_file():
+                return path.read_bytes()
+            request = urllib.request.Request(album["photos"][name]["source"], headers={"User-Agent": AGENT})
+            try:
+                with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
+                    data = reply.read(3_000_000)
+                break
+            except OSError as err:          # 429 means: too fast
+                if attempt + 1 == tries:
+                    print("No picture %s: %s" % (name, err))
+                    return None
+                time.sleep(4 * (attempt + 1))
+    try:
+        PHOTO_FOLDER.mkdir(exist_ok=True)
+        half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
+        half.write_bytes(data)
+        half.replace(path)
+    except OSError:                         # no space: then it's asked for again next time
+        pass
+    return data
+
+
+def gather_photos():
+    """Runs in the background after every start."""
+    guide_photos()
+    files = {photo_id(entry["files"][slot]) for entry in GUIDE.values() for slot in SLOTS if entry["files"][slot]}
+    for old in PHOTO_FOLDER.glob("*.*") if PHOTO_FOLDER.is_dir() else []:
+        if old.stem not in files or old.suffix != ".jpg":
+            old.unlink(missing_ok=True)     # a picture that was replaced, or half of one
+    for slot in ("leaf", "tree", "bark", "fruit"):
+        for entry in GUIDE.values():
+            wanted = photo_id(entry["files"][slot])
+            if entry["files"][slot] and not (PHOTO_FOLDER / (wanted + ".jpg")).is_file():
+                photo_file(wanted, 4)
+                time.sleep(PHOTO_PAUSE)
+    print("The guide's pictures are ready.")
+
+
+def guide_photos():
+    """The hand-picked pictures of the guide, asked from Commons once a day."""
+    wanted = {name for entry in GUIDE.values() for name in entry["files"].values() if name}
+    with album["lock"]:
+        pause = 86400 if len(album["photos"]) == len(wanted) else 300
+        if time.time() - album["asked"] > pause or not album["asked"]:
+            album["asked"] = time.time()
+            names = sorted(wanted)
+            with ThreadPoolExecutor(3) as pool:
+                for found in pool.map(named_photos, [names[i:i + 40] for i in range(0, len(names), 40)]):
+                    album["photos"].update({n: {**photo, "source": photo["small"]} for n, photo in found.items()})
+            print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
+        return dict(album["photos"])
+
+
+def guide_photo_sets():
+    photos = {name: {**photo, "small": "/photo/" + photo_id(name)} for name, photo in guide_photos().items()}
+    for photo in photos.values():
+        photo.pop("source", None)
+    return {key: {slot: [photos[name]] for slot, name in entry["files"].items() if name in photos}
+            for key, entry in GUIDE.items()}
+
+
+def whole_guide():
+    sets = guide_photo_sets()
+    return [{**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets[key]}
+            for key, entry in GUIDE.items()]
+
+
 # --- Pictures and text about a species ----------------------------------------
 
+# For each part of a tree: which Commons categories hold it, words to search with,
+# words in a file name that speak for a picture, and words that speak against it.
 SLOTS = {
-    "tree": (r"\b(habitus|habit|notable specimens|solitary trees?)\b", []),
-    "bark": (r"\b(bark|trunks?)\b", ["bark"]),
-    "leaf": (r"\b(leaves|leaf|foliage)\b", ["leaves"]),
-    "fruit": (r"\b(fruits?|cones?|acorns?|nuts?|samaras?|berries)\b", ["fruit", "cone"]),
+    "tree": (r"\b(habitus|habit|notable specimens|solitary trees?|trees)\b", ["tree"],
+             r"habit|tree|baum|albero|arbre|solit",
+             r"leaf|leaves|bark|flower|fruit|cone|bud|twig|bonsai|juvenile|street|trunk|detail|fung|trametes|root|log|fell"),
+    "bark": (r"\b(bark|trunks?)\b", ["bark", "trunk"],
+             r"bark|trunk|rinde|borke|stamm|tronc|cortecc|corteza|[ée]corce",
+             r"branch|twig|zweig|leaf|leaves|litter|log\b|logs|cut|section|lying|fallen|moss|lichen|ivy|hole|carv"
+             r"|resin|young|fung|beetle|nest|burl|insect|damage|canker"),
+    "leaf": (r"\b(leaves|leaf|foliage|needles)\b", ["leaves", "leaf"],
+             r"leaf|leaves|foliage|blatt|bl[äa]tter|foglia|foglie|feuille|needle|hoja",
+             r"autumn|fall|herbst|gall|mildew|miner|skelet|litter|dry|dead|flower|bud|scar|rust|insect|disease|spot"
+             r"|cultivar|variegat|snow|winter|bark|trunk"),
+    "fruit": (r"\b(fruits?|cones?|acorns?|nuts?|samaras?|berries|strobili)\b", ["fruit", "cone"],
+              r"fruit|cone|acorn|nut|samara|berr|frucht|frutt|zapfen|seed|cherr",
+              r"flower|\bmale|pollen|gall|insect|bird|dish|food|cake|market|cook|wine|\boil|fung|mushroom"),
 }
+NEVER = (r"illustr|herbar|diagram|\bmap\b|distribut|stamp|drawing|plate|seedling|\bwood\b|timber|stump|microscop"
+         r"|pressed|k[oö]hler|flora von|sculpt|museum|coin|cross.section|1[789]\d\d\b")
+IMAGE_INFO = {"prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 960,
+              "iiextmetadatafilter": "Artist|LicenseShortName|Assessments"}
 
 
-def commons(**query):
+def commons(post=False, **query):
     query.update(action="query", format="json", formatversion=2)
-    status, answer = fetch(COMMONS_URL + "?" + urllib.parse.urlencode(query), timeout=15)
+    query = urllib.parse.urlencode(query)
+    if post:
+        status, answer = fetch(COMMONS_URL, query.encode(), "application/x-www-form-urlencoded", timeout=20)
+    else:
+        status, answer = fetch(COMMONS_URL + "?" + query, timeout=15)
     return answer.get("query", {}) if status == 200 else {}
 
 
-def commons_photos(**query):
-    pages = commons(prop="imageinfo", iiprop="url|size|mime|extmetadata", iiurlwidth=640,
-                    iiextmetadatafilter="Artist|LicenseShortName", **query).get("pages", [])
-    photos = []
-    for page in sorted(pages, key=lambda x: x.get("index", 0)):
-        info = (page.get("imageinfo") or [{}])[0]
-        if info.get("mime") != "image/jpeg" or min(info["width"], info["height"]) < 500:
+def read_photo(page):
+    """One picture from an answer of Commons, or None if it can't be used."""
+    info = (page.get("imageinfo") or [{}])[0]
+    if info.get("mime") != "image/jpeg" or min(info["width"], info["height"]) < 500:
+        return None
+    meta = info.get("extmetadata", {})
+    plain = lambda f: html.unescape(re.sub(r"<[^>]+>", "", meta.get(f, {}).get("value", ""))).strip()
+    author = " ".join(plain("Artist").split())[:60] or "Unknown author"
+    medium = info["thumburl"]
+    return {"small": medium.replace("/960px-", "/500px-"), "medium": medium,
+            "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
+            "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
+            "page": info["descriptionurl"]}
+
+
+def named_photos(names):
+    """Looks up pictures by file name. Files that were renamed are found too."""
+    answer = commons(post=True, titles="|".join("File:" + n for n in names), redirects=1, **IMAGE_INFO)
+    moved = {m["to"]: m["from"] for m in answer.get("redirects", [])}
+    found = {}
+    for page in answer.get("pages", []):
+        photo = read_photo(page)
+        if photo:
+            found[moved.get(page["title"], page["title"])[5:]] = photo
+    return found
+
+
+def search_photos(slot, genus="", **query):
+    """Pictures from a category or a search, the most promising first."""
+    good, bad = SLOTS[slot][2:]
+    ranked = []
+    for page in commons(**IMAGE_INFO, **query).get("pages", []):
+        photo, title = read_photo(page), page["title"][5:]
+        # A search also finds other plants, so there the name must be in the title.
+        if not photo or re.search(NEVER, title, re.I) or genus.lower() not in title.lower():
             continue
-        meta = info.get("extmetadata", {})
-        plain = lambda f: html.unescape(re.sub(r"<[^>]+>", "", meta.get(f, {}).get("value", ""))).strip()
-        author = " ".join(plain("Artist").split())[:60] or "Unknown author"
-        photos.append({"small": info["thumburl"],
-                       "large": info.get("responsiveUrls", {}).get("2", info["thumburl"]),
-                       "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
-                       "page": info["descriptionurl"]})
-    return photos[:4]
+        points = 1.5 * bool(re.search(good, title, re.I)) - 3 * bool(re.search(bad, title, re.I))
+        points += 2 * bool(page["imageinfo"][0].get("extmetadata", {}).get("Assessments", {}).get("value"))
+        if points >= 0:
+            ranked.append((-points, page.get("index", 0), len(ranked), photo))
+    return [r[-1] for r in sorted(ranked, key=lambda r: r[:3])]
 
 
 def slot_photos(slot, name, categories):
-    pattern, words = SLOTS[slot]
-    for title in categories:
-        if re.search(pattern, title, re.I):
-            photos = commons_photos(generator="categorymembers", gcmtitle=title, gcmtype="file", gcmlimit=15)
-            if photos:
-                return photos
+    pattern, words = SLOTS[slot][:2]
+    photos = []
+    for title in [c for c in categories if re.search(pattern, c, re.I)][:2]:
+        photos += search_photos(slot, generator="categorymembers", gcmtitle=title, gcmtype="file", gcmlimit=50)
+    if slot == "tree" and len(photos) < 3:
+        photos += lead_photos(name)
     for word in words:
-        photos = commons_photos(generator="search", gsrnamespace=6, gsrlimit=8,
-                                gsrsearch='"%s" %s filetype:bitmap' % (name, word))
-        if photos:
-            return photos
-    return []
+        if len(photos) < 3:
+            photos += search_photos(slot, name.split()[0], generator="search", gsrnamespace=6, gsrlimit=20,
+                                    gsrsearch='"%s" %s filetype:bitmap' % (name, word))
+    return list({p["page"]: p for p in photos}.values())[:5]
+
+
+def lead_photos(name):
+    """The picture at the top of the article in a few languages: usually the whole tree."""
+    names = []
+    for lang in ("de", "en", "fr", "it"):
+        status, answer = fetch(ARTICLE_URL % lang + "?" + urllib.parse.urlencode({
+            "action": "query", "prop": "pageimages", "piprop": "name", "redirects": 1,
+            "format": "json", "formatversion": 2, "titles": name}), timeout=10)
+        pages = answer.get("query", {}).get("pages", []) if status == 200 else []
+        names += [p["pageimage"].replace("_", " ") for p in pages if p.get("pageimage")]
+    good = [n for n in dict.fromkeys(names)
+            if not re.search(NEVER + "|" + SLOTS["tree"][3], n, re.I)]
+    found = named_photos(good) if good else {}
+    return [found[n] for n in good if n in found]
 
 
 def about(name, wanted):
@@ -531,30 +710,27 @@ def common_names(name, lang):
 
 @lru_cache(maxsize=300)
 def species_info(name, lang):
+    """Text, names and pictures. The facts and pictures of a tree in the guide come from there."""
     genus, epithet, hybrid = split_name(name)
-    spellings = [name] if not hybrid else [name, "%s ×%s" % (genus, epithet), "%s %s" % (genus, epithet)]
+    key = guide_key(key_of(name))
+    slots = [s for s in SLOTS if not (key and GUIDE[key]["files"][s])]
     categories = []
-    for spelling in spellings:
+    for spelling in [name, "%s ×%s" % (genus, epithet), "%s %s" % (genus, epithet)][:3 if hybrid else 1]:
+        if not slots or categories:
+            break
         found = commons(list="categorymembers", cmtitle="Category:" + spelling, cmtype="subcat", cmlimit=200)
         categories = [c["title"] for c in found.get("categorymembers", [])
-                      if not re.search("illustration|herbari|seedling|wood|diseas", c["title"], re.I)]
-        if categories:
-            break
-    entry = guide_entry(key_of(name))
+                      if not re.search("illustration|herbari|seedling|wood|diseas|autumn|in art", c["title"], re.I)]
     with ThreadPoolExecutor(7) as pool:
-        photos = {slot: pool.submit(slot_photos, slot, name, categories) for slot in SLOTS}
+        photos = {slot: pool.submit(slot_photos, slot, name, categories) for slot in slots}
         page, names = pool.submit(about, name, lang), pool.submit(common_names, name, lang)
-        looks = None if entry else pool.submit(article, name, lang)
+        looks = None if key else pool.submit(article, name, lang)
         photos = {slot: job.result() for slot, job in photos.items()}
         page, names = page.result(), names.result()
-    link = page.get("content_urls", {}).get("mobile", {}).get("page", "")
-    if page.get("originalimage") and page.get("thumbnail"):
-        photos["tree"].append({"small": page["thumbnail"]["source"], "large": page["thumbnail"]["source"],
-                               "credit": "Wikipedia", "page": link})
-    facts = {"origin": entry["origin"], "poison": entry["poison"], "height": entry["height"],
-             "guide": entry.get(lang) or entry["en"]} if entry else looks.result()
-    return {"photos": photos, "about": shorten(page.get("extract", ""), 420), "about_link": link,
-            "about_lang": page.get("lang", ""), "common": merge_names(guide_names(key_of(name), lang), names), **facts}
+    return {"photos": photos, "about": shorten(page.get("extract", ""), 420),
+            "about_link": page.get("content_urls", {}).get("mobile", {}).get("page", ""),
+            "about_lang": page.get("lang", ""), "common": merge_names(guide_names(key_of(name), lang), names),
+            **(looks.result() if looks else {})}
 
 
 # --- The access code -------------------------------------------------------------
@@ -608,11 +784,17 @@ class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "TreeID", ""
     timeout = 60                # drops connections that stall
 
-    def send(self, status, content, content_type, cookie=None):
+    def send(self, status, content, content_type, cookie=None, keep="no-store"):
+        packed = len(content) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "") \
+            and not content_type.startswith("image/")
+        if packed:
+            content = gzip.compress(content, 6)
         self.send_response(status)
+        if packed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", keep)
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -642,6 +824,14 @@ class Handler(BaseHTTPRequestHandler):
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
         elif not self.allowed():
             self.send_json(401, {"error": "login"})
+        elif re.fullmatch(r"/photo/[0-9a-f]{16}", path):
+            data = photo_file(path[7:])
+            if data:
+                self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
+            else:
+                self.send(503, b"Try again", "text/plain")
+        elif path == "/guide":
+            self.send_json(200, whole_guide())
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -668,7 +858,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():                  # before reading any photos
             self.close_connection = True
             return self.send_json(401, {"error": "login"})
-        if self.path != "/identify":
+        if self.path not in ("/identify", "/recount"):
             self.close_connection = True
             return self.send_json(404, {"error": "request"})
         if not 0 < length <= MAX_BODY:
@@ -678,7 +868,7 @@ class Handler(BaseHTTPRequestHandler):
         if not busy.acquire(timeout=30):
             return self.send_json(503, {"error": "busy"})
         try:
-            result = identify(json.loads(body))
+            result = (identify if self.path == "/identify" else recount)(json.loads(body))
         except (ValueError, KeyError, TypeError) as err:
             print("Could not use a request or an answer: %r" % err)
             return self.send_json(400, {"error": "request"})
@@ -762,7 +952,12 @@ def self_check():
     other = [{"name": "Platanus ×hispanica Münchh.", "score": 0.7}]
     pair_synonyms(rows, other)
     assert judge(*combine(rows, other)) == "sure"
-    assert len(GUIDE) > 50 and all(len(e["en"]) == len(e["it"]) == 4 for e in GUIDE.values())
+    # A service that recognised nearly nothing must not pull down one that did.
+    rows = [{"key": "quercus robur", "score": 0.64}, {"key": "quercus petraea", "score": 0.12}]
+    other = [{"key": "quercus robur", "score": 0.004}, {"key": "fagus sylvatica", "score": 0.05}]
+    assert 0.55 < combine(rows, other)[2]["quercus robur"] < 0.7
+    assert len(GUIDE) > 50 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
+    assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)
     assert callable(serve) and callable(supervise)
@@ -893,6 +1088,7 @@ def serve():
     lock = Lock(access_code())
     if not str(settings["plantnet_key"]).strip():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
+    threading.Thread(target=gather_photos, daemon=True).start()
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
 
@@ -914,6 +1110,7 @@ def main():
     if sys.platform in ("win32", "darwin") and "truststore" not in sys.modules:
         print("Package truststore is missing, so Pl@ntNet may fail. To install it, run:")
         print('  "%s" -m pip install truststore' % sys.executable)
+    threading.Thread(target=gather_photos, daemon=True).start()
     print("\nTree ID is running. Ctrl+C stops it.")
     print("  On this PC:            http://localhost:%d" % port)
     if phone:

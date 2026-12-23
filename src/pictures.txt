@@ -1,0 +1,62 @@
+# Pictures from Wikimedia Commons, chosen by hand: one tree per line, fields separated by |
+# key | whole tree | trunk | leaves | fruits. An empty field is searched for automatically.
+abies alba|Abies alba Wisła 1.jpg|Abies alba bark TK 2021-05-15 1.jpg|Abies alba foliage.jpg|Abies alba P26.jpg
+picea abies|Kuusk Keila-Paldiski rdt ääres.jpg|Norway Spruce bark detail.jpg|Needles of European spruce (Picea Abies), Vollersroda, Thuringia, Germany 01.jpg|Epicéa Cônes&branches FR.jpg
+larix decidua|L'A de Bran, (1798 m) Val d'Anniviers. Europese larix (Larix decidua) 01.JPG|Bark of the European Larch (Larix decidua), Weimar, Germany, March 24th 2018 01.jpg|Larix decidua-Nadelansatz.jpg|Larix decidua cone Embrun.jpg
+pinus sylvestris|Skuleskogen pine.jpg|Bark of pine.jpg|Close-up of pine-needle 85.JPG|Pine cones - Scots Pine.jpg
+pinus cembra|Tubla sun Juac cun Odles y Stevia Gherdëina.jpg|Swiss stone pine (pinus cembra) bark.jpg|Pinus cembra leaves.jpg|Pinus cembra - cone 2nd year RHu.JPG
+pinus nigra|Pine Trees on the Staffordshire Way, near Wrottesley Hall - geograph.org.uk - 384159.jpg|Austrian Pine Pinus nigra Bark Closeup 2000px.jpg|Atlas roslin pl Sosna czarna 5400 8396.jpg|Pinus nigra (European Black Pine) cone - Flickr - S. Rae.jpg
+pseudotsuga menziesii|Pseudotsuga menziesii glauca tree Marki.JPG|Trunk 3449.jpg|Nadelbaum030.JPG|Douglas fir cone.jpg
+taxus baccata|Taxus baccata01 by Line1.jpg|Cisy12(js).jpg|Taxus baccata brown leaves.jpg|Lumbar plant taxus arillus.jpg
+cedrus atlantica|Cedrus atlantica (champion tree) - Longwood Gardens - DSC00793.JPG|Cedrus libani subsp. atlantica Cedr atlaski 2019-08-03 03.jpg|Cedrus libani subsp. atlantica Cedr atlaski 2019-08-03 05.jpg|Cedrus libani ssp. atlantica 'Glauca' cone 02 by Line1.jpg
+cedrus deodara|Cedrus deodara by Fanghong.jpg|Cedrus deodara1.jpg|Cedrus deodara, Cambridge - 2.jpg|Cedar cones.jpg
+sequoiadendron giganteum|Sequoiadendron giganteum at Kenilworth Castle.jpg|Borke-mammutbaum.jpeg|Daniel Fuchs.CC-BY-SA.Sequoiadendron giganteum.jpg|Redwood cone.JPG
+ginkgo biloba|A ginkgo tree - geograph.org.uk - 6629928.jpg|Ginkgo biloba 002.JPG|Feuilles de Gingko Biloba.jpg|Ginkgo biloba 007.jpg
+acer pseudoplatanus|Acer pseudoplatanus 005.jpg|Acer pseudoplatanus textura del tronco.jpg|20260517 Pediaspis aceris 01.jpg|20130702Acer pseudoplatanus3.jpg
+acer platanoides|Acer platanoides Marki 2.JPG|Acer platanoides bark Bgd.jpg|Acer platanoides scanned leaf.jpg|Acer platanoides fruit kz.jpg
+acer campestre|Famous tree Cerhenická babyka (Acer campestre) near Park Květoslavy Šátkové in Cerhenice, Kolín District.jpg|Acer campestre bark 1.jpg|Acer campestre leaf 03 by Line1.JPG|Acer campestre 01 by-dpc.jpg
+acer opalus|Châlons - petit jard (39).JPG||Acer opalus leaf 01 by Line1.JPG|
+acer negundo|Acer negundo 44809168.jpg|Old Acer negundo bark BG.jpg|20130428Acer negundo1.jpg|Ясенолистен явор - крилатки.JPG
+acer palmatum|Spetchley Park, Japanese maple tree 'Acer palmatum' - geograph.org.uk - 8115493.jpg|Japanese Maple Acer palmatum (2012-055-A) Trunk Bark.JPG|2019-04-25 09 32 17 New spring leaves on a green-leaf Japanese Maple along Ladybank Lane in the Chantilly Highlands section of Oak Hill, Fairfax County, Virginia.jpg|2023-08-29 10 46 09 Immature fruit on a red-leaved Japanese Maple along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
+fagus sylvatica|Surnenapoliana.jpg|Burrs on beech tree bark, Kingencleugh.JPG|20250630 beech hedge Panewniki Katowice Fagus sylvatica leaves.jpg|Fagus sylvatica - fruits and leaves.jpg
+castanea sativa|Edelkastanie (Castanea sativa) 1.jpg|Burghley House Park Mature Castanea sativa bark.jpg|Castanea sativa 0007.JPG|2007-09-02Castanea sativa06.jpg
+quercus robur|Cheviot Edward VII Coronation Oak.JPG|Efremov Grove - 2026 - Oak bark.jpg|Zomereik blad Quercus robur.jpg|Eichel der Stieleiche, Acorns of Quercus robur 1.JPG
+quercus petraea|Quercus petraea 06.jpg|Quercus petraea tronc.jpg|Quercus petraea in Christchurch Botanic Gardens 02.jpg|Quercus petraea 02.jpg
+quercus pubescens|Roverella di Carassai Albero monumentale delle Marche.jpg|Quercus pubescens sl32.jpg|Космат дъб – листа.jpg|Flora della Sardegna 003 (14).jpg
+quercus rubra|Quercus rubra @ Tortworth Court.jpg|Quercia rossa corteccia.jpg|Quercus rubra 2008 07 06 (2).JPG|2023-08-29 09 33 13 Immature acorns on a Red Oak along Willis Drive in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
+carpinus betulus|Carpinus betulus - Hunsrück 001.jpg|Carpinus betulus trunk 01 by Line1.jpg|Hainbuche-Trieb 17-04-2005.jpg|Carpinus betulus 04 ies.jpg
+ostrya carpinifolia|Bornhövedstraße 78, Schwerin - Hopfenbuche (2026-05-13).jpg|Rombergpark-100330-11372-Ostrya-carpinifolia.jpg|Baden-Baden-Ostrya carpinifolia-24-Hopfenbuche-Blatt-2020-gje.jpg|Carpino nero particolare frutti.jpg
+betula pendula|Haltern am See, Westruper Heide, Solitärbaum -- 2025 -- 8748.jpg|Baumrinde Birke.jpg|Betula pendula (14).JPG|Puszcza Notecka, okolice Drewnianej Górki (5).JPG
+alnus glutinosa|20120904Alnus glutinosa01.jpg|Ruhland, Gartenanlage Hundemeile, Schwarzerle am Schwarzwasser-Ufer, Rinde, Winter, 03.jpg|Alnus glutinosa 20091015.jpg|Alnus glutinosa 051.jpg
+alnus incana|Alnus incana 10052009mr.jpg|(ms) Alnus incana 9.jpg|Alnus incana 010701.jpg|Alnus incana 010702.jpg
+corylus avellana|Corylus avellana shrub.jpg|Corylus avellana bark Siemianowice.jpg|20160928Corylus avellana1.jpg|Corylus avellana 0005.JPG
+fraxinus excelsior|Fraxinus excelsior 001.jpg|Esche Borke.jpg|20120901Park Wasserturm Hockenheim6.jpg|Ash Tree - seed pods.jpg
+fraxinus ornus|Bergpark Wilhelmshöhe - Baum 177 2019-05-23.JPG|Мъждрян - кора.JPG|Fraxinus ornus (subsp. ornus) sl10.jpg|Fraxinus ornus - Crni jasen (1)665.jpg
+tilia cordata|Tilia cordata 60.jpg|Tilia cordata - P1040864.jpg|20130502Tilia cordata2.jpg|Lime tree fruits.JPG
+tilia platyphyllos|NDOÖ 143 Gsanglinde Viechtwang Scharnstein 05 2015.jpg|Tilia platyphyllos bark.jpg|Tilia platyphyllos leaf.jpg|Tilia platyphyllos Owoce lipy 656.jpg
+ulmus glabra|Ulmus glabra in Golden Valley Tree Park, May 2022.jpg|Ulmus glabra Wych Elm bark.jpg|Dağ karaağacı-yaprak.JPG|Ulmus glabra seed 02.jpg
+populus nigra|Pappel an der Neckarwiese Heidelberg.jpg|Populus nigra bark.jpg|PopulusNigra4d.jpg|Populus nigra. Chopu.jpg
+populus tremula|Ospeholt i Hurdal.JPG|Ruhland, westlicher Bahndammweg bei SIAG, Zitterpappel, Rinde, Winter, 02.jpg|20130716Zitterpappel Schwetzinger Hardt4.jpg|Aspen (Populus tremula) wind-pollinated catkins pollination shedding pollen tiny seeds embedded in downy fluff in spring (pappus) (osp rakler frøspredning med vind fra hunnrakler om våren) Tjøme, Norway 2019-05-16 DSC02239.jpg
+populus alba|Populus alba 001.JPG|Lenticels on Poplar bark.jpg|Populus alba leaf.jpg|20130424Silberpappel Hockenheim5.jpg
+salix alba|Salix alba an der Isar.jpg|Salix alba bark.jpg|20130628Salix alba.jpg|Altrhein Kleiner Bodensee NSG BW KA Samen der Salix alba.JPG
+salix caprea|Salix caprea 032.jpg|20140206Salix Neulussheim3.jpg|Salix caprea 024.jpg|Salix caprea female TK 2.jpg
+platanus hispanica|Platanus.JPG|Münster, Park Sentmaring -- 2018 -- 0007.jpg|Platan klonolistny - liść.jpg|Annecy 2011 03.jpg
+platanus occidentalis|Pawling Sycamore, Valley Forge National Historic Park, Pennsylvania June 2024.jpg|American Sycamore bark - Platanus occidentalis, Leesylvania State Park, Woodbridge, Virginia.jpg|2020-07-25 08 39 33 American Sycamore leaves in mid-summer along Tranquility Lane in the Franklin Farm section of Oak Hill, Fairfax County, Virginia.jpg|2025-12-12 15 23 11 An American Sycamore fruit along Willis Drive in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
+platanus orientalis|Villa Sommi Picenardi, Olgiate Molgora - Parco all'inglese 03.JPG|Proteales - Platanus orientalis - 11.jpg|Platanus orientalis leaf.JPG|P1000336 Platanus orientalis (Oriental Plane) (Platanaceae).JPG
+liriodendron tulipifera|Liriodendron tulipifera (arbre) - Laeken.JPG|Rinde Tulpenbaum 5.jpg|2012-06-20 16-14-39-feuille-Tulipier de Virginie.jpg|Tulip poplar seeds-65548.jpg
+liquidambar styraciflua|2014-11-02 13 06 29 Sweet Gum during autumn along Lower Ferry Road in Ewing, New Jersey.JPG|American Sweetgum Liquidambar styraciflua Bark Horizontal.JPG|Liquidambar feuilles FR 2013.jpg|Amberboom (Liquidambar styraciflua). Detail. 31-03-2020 (d.j.b.).jpg 06.jpg
+aesculus hippocastanum|Horse-chestnut 800.jpg|Aesculus hippocastanum textura del tronco.jpg|KastanienBlatt.JPG|Aesculus hippocastanum fruit (jha).jpg
+juglans regia|Noyer centenaire en automne.JPG|Bark of Juglans regia 01.jpg|Juglans regia (English Walnut, Persian Walnut) 692-52*B (37274339280).jpg|Dió éretlen termése.JPG
+robinia pseudoacacia|Atatürk Arboretumu 05, 2025-06-13.jpg|Bagremova kora.jpg|Black Locust Leaf Close Up.jpg|Robinia pseudoacacia fruits.jpg
+ailanthus altissima|Götterbaum (Ailanthus altissima).jpg|Ailanthus altissima bark Siemianowice.jpg|Ailanthus altissima-2.jpg|2023-07-19 13 38 01 Developing Tree-of-Heaven seeds along the edge of the forest within Ann M. Banchoff Park in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
+prunus avium|Frühling blühender Kirschenbaum.jpg|Gean lenticels.JPG|Prunus avium leaf.jpg|2019-05-26 16 48 45 Ripening cherries on a tree broken during a storm along a walking path in the Franklin Glen section of Chantilly, Fairfax County, Virginia.jpg
+prunus padus|Bird cherry tree 1.jpg|Prunus padus - bark (detail).jpg|Prunus padus - feuilles.jpg|Prunus padus - Tuomi - Marjoja H9255 C.jpg
+sorbus aucuparia|Rowan tree 20081002b.jpg|Lenticels on Rowan bark, Chapeltoun, North Ayrshire.jpg|2020 year. Herbarium. Sorbus aucuparia. img-005.jpg|20130921Sorbus aucuparia1.jpg
+sorbus aria|Weilburg - Tiergarten - Mehlbeere.jpg|(ms) Sorbus aria 10.jpg|Sorbus aria detalle hoja haz y envés.JPG|გოგოსა Sorbus aria.JPG
+ilex aquifolium|Tree dsc00837.jpg|GT Holly.jpg|20200318Ilex aquifolium.jpg|2023-03-01 14 43 32 English Holly leaves and fruit along Lochatong Road in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
+celtis australis|Tree (34983034755).jpg|Celtis australis textura del tronco.jpg|Celtis australis leaves (upperside and underside).jpg|Южна копривка - плодове и листа 4.jpg
+trachycarpus fortunei|TrachycarpusFortunei.jpg|Trachycarpus fortunei in the garden of the Musee d'Histoire naturelle in Nimes.jpg|2025-09-20 13 47 25 New leaves on a Chinese windmill palm eight months after a severe cold spell at Erini Restaurant in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg|T. trachy.-seeds-1.jpg
+paulownia tomentosa|Paulownia tomentosa JPG2a.jpg|Paulownia tomentosa bark 1.jpg|Paulownia tomentosa (6).JPG|P.tomentosa-seed-pods-1.jpg
+magnolia grandiflora|Magnolia Grandiflora, Chelsea Physic Garden, Royal Hospital Road, London - geograph.org.uk - 5036226.jpg|HKU Campus 香港大學 tree trunk 荷花玉蘭 Magnolia grandiflora sign Lotus Flowered Magnolia Nov 2017 IX1.jpg|2021-03-11 14 27 37 Southern Magnolia leaf in a forested area within the Franklin Farm section of Oak Hill, Fairfax County, Virginia.jpg|Magnolia grandiflora fruit RHu 002.JPG
+laburnum anagyroides|Laburnum anagyroides flowering.jpg|GT Laburnum bark.jpg|Leaves4.jpg|Korina 2013-05-06 Laburnum anagyroides.jpg
+cercis siliquastrum|Cercis siliquastrum - Judas tree 01.jpg|Cercis siliquastrum bark, Varna 1.jpg|Arbre de Judée FR 2012.jpg|20151112Cercis siliquastrum4.jpg
