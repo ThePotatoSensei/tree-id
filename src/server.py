@@ -51,6 +51,7 @@ PLANTNET_URL = "https://my-api.plantnet.org/v2/identify/"
 FLORID_URL = "https://speciesid.wsl.ch/florid"
 COMMONS_URL = "https://commons.wikimedia.org/w/api.php"
 WIKIPEDIA_URL = "https://%s.wikipedia.org/api/rest_v1/page/summary/"
+ARTICLE_URL = "https://%s.wikipedia.org/w/api.php"
 GBIF_URL = "https://api.gbif.org/v1/species/"
 
 UPDATE_URL = os.environ.get("TREE_ID_UPDATE_URL") or (
@@ -287,6 +288,13 @@ def top(table):
     return max(table, key=table.get) if table else None
 
 
+def confidences(p, f, shares):
+    """How much to trust each species, from 0 to 1: its share of the combined
+    result, lowered when neither service recognised much in the photo."""
+    strength = min(1, max([*by_genus(p).values(), *by_genus(f).values()]))
+    return {key: share * strength for key, share in shares.items()}
+
+
 def judge(p, f, shares, genera):
     """Returns "sure", "genus", "unsure" or "weak" for the best species."""
     best = top(shares)
@@ -336,27 +344,58 @@ def identify(data):
     best = top(shares)
     result["genus"] = split_name(next(r for r in plantnet + florid if r["key"] == best)["name"])[0]
 
-    keys = [best]
-    if result["verdict"] != "sure":
-        # In doubt, show what each service would have said, then the runner-up.
-        keys += [k for k in (top(p), top(f)) if k]
-        ranked = sorted(shares, key=shares.get, reverse=True)
-        keys += ranked[1:2]
-        keys = sorted(dict.fromkeys(keys), key=lambda k: -shares[k])[:3]
-    for key in keys:
+    # The best one always, then up to four more that aren't far behind.
+    lang, trust = language(data.get("lang")), confidences(p, f, shares)
+    ranked = sorted(shares, key=shares.get, reverse=True)
+    for key in [k for k in ranked if k == best or shares[k] >= max(0.01, 0.06 * shares[best])][:5]:
         a = next((r for r in plantnet if r["key"] == key), None)
         b = next((r for r in florid if r["key"] == key), None)
         result["trees"].append({
             "name": pretty((a or b)["name"]),
-            "common": a["common"][:3] if a else [],
+            "common": merge_names(guide_names(key, lang), a["common"] if a else []),
+            "names": (guide_entry(key) or {}).get("names", {}),
             "photos": a["photos"] if a else {},
             "plantnet": p.get(key), "florid": f.get(key),
-            "share": round(shares[key], 3)})
+            "confidence": round(trust[key], 3)})
     listing = lambda t, rows: [
         {"name": pretty(next(r for r in rows if r["key"] == k)["name"]), "score": round(v, 4)}
         for k, v in sorted(t.items(), key=lambda kv: -kv[1])[:5]]
     result["plantnet_top"], result["florid_top"] = listing(p, plantnet), listing(f, florid)
     return result
+
+
+# --- The field guide -----------------------------------------------------------
+
+def read_guide(text):
+    guide = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            key, en, it, height, origin, poison, *rest = line.split("|")
+            parts = ("leaf", "bark", "fruit", "tip")
+            guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "poison": int(poison),
+                          "height": [int(n) for n in height.split("-")],
+                          "en": dict(zip(parts, rest[0::2])), "it": dict(zip(parts, rest[1::2]))}
+    return guide
+
+
+OTHER_NAMES = {"aria edulis": "sorbus aria", "platanus acerifolia": "platanus hispanica"}
+
+
+def guide_entry(key):
+    return GUIDE.get(OTHER_NAMES.get(key, key))
+
+
+def guide_names(key, lang):
+    entry = guide_entry(key)
+    return [entry["names"].get(lang) or entry["names"]["en"]] if entry else []
+
+
+def merge_names(*lists):
+    """Joins lists of names without repeats that differ only in capitals or hyphens."""
+    seen = {}
+    for name in (n for names in lists for n in names):
+        seen.setdefault(re.sub(r"[\s-]", "", name).casefold(), name)
+    return list(seen.values())[:3]
 
 
 # --- Pictures and text about a species ----------------------------------------
@@ -416,6 +455,66 @@ def about(name, wanted):
     return {}
 
 
+METRES = r"(\d{1,3}(?:[.,]\d)?)(?:\s*(?:[–-]|to|and|a|e|e i|ai)\s*(\d{1,3}(?:[.,]\d)?))?\s*(?:m|metres|meters|metri)\b"
+
+
+def find_height(text):
+    """The first height in a text such as '... a tree 25–40 m tall', as [from, to]."""
+    for sentence in re.split(r"(?<=[.;])\s+", text):
+        if not re.search(r"\b(tall|height|high|grow(s|ing)|reach(es|ing)|altezza|alt[oa]|raggiung\w+)\b", sentence, re.I):
+            continue
+        for match in re.finditer(METRES, sentence):
+            # The words around this number, but not those that belong to the next one.
+            edge = r"[\d,]|\bwith\b|\bcon\b"
+            before = re.split(edge, sentence[max(0, match.start() - 40):match.start()])[-1]
+            around = before + " " + re.split(edge, sentence[match.end():match.end() + 40])[0]
+            if re.search(r"diamet|sea level|altitud|elevation|livello del mare|s\.l\.m|slm|\bwide|\blarg(?:[oa]|hezza)\b|above", around, re.I):
+                continue
+            low, high = (float(n.replace(",", ".")) if n else 0 for n in match.groups())
+            if 2 <= max(low, high) <= 120:
+                return sorted({round(n) for n in (low, high) if n})
+    return None
+
+
+def shorten(text, limit):
+    """Cuts a text after the last whole sentence that fits."""
+    if len(text) <= limit:
+        return text
+    cut = max(text.rfind(end, 0, limit) for end in (". ", ".\n"))
+    return text[:cut + 1] if cut > 80 else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+DESCRIPTION = r"\n== *(?:Descri|Charact|Caratter|Morfolog|Aspetto)[^=]*==\n(.*?)(?=\n== [^=]|\Z)"
+
+
+def read_article(text):
+    """The part of a Wikipedia article about the look of a species, and its height."""
+    text = re.sub(r"\s*\([^()]*\b(?:ft|feet|foot|in|inch|inches)\b[^()]*\)", "", text)
+    height = find_height(text.split("\n== ")[0])
+    found = re.search(DESCRIPTION, text, re.S)
+    if not found:
+        return "", height
+    looks = re.sub(r"(?m)^===.*$", "", found.group(1))
+    looks = re.sub(r"\s*\n\s*", " ", looks).strip()
+    return shorten(looks, 520) if len(looks) > 60 else "", find_height(looks) or height
+
+
+def article(name, wanted):
+    """What Wikipedia says about the look and size of a species. When the wanted
+    language has no such part, the English article is used."""
+    height = None
+    for lang in dict.fromkeys([wanted, "en"]):
+        status, answer = fetch(ARTICLE_URL % lang + "?" + urllib.parse.urlencode({
+            "action": "query", "prop": "extracts", "explaintext": 1, "redirects": 1,
+            "format": "json", "formatversion": 2, "titles": name}), timeout=12)
+        pages = answer.get("query", {}).get("pages", []) if status == 200 else []
+        looks, found = read_article(pages[0].get("extract", "") if pages else "")
+        height = height or found
+        if looks:
+            return {"looks": looks, "looks_lang": lang, "height": height}
+    return {"looks": "", "looks_lang": "", "height": height}
+
+
 def common_names(name, lang):
     number = gbif_match(name)
     if not number:
@@ -441,17 +540,21 @@ def species_info(name, lang):
                       if not re.search("illustration|herbari|seedling|wood|diseas", c["title"], re.I)]
         if categories:
             break
-    with ThreadPoolExecutor(6) as pool:
+    entry = guide_entry(key_of(name))
+    with ThreadPoolExecutor(7) as pool:
         photos = {slot: pool.submit(slot_photos, slot, name, categories) for slot in SLOTS}
         page, names = pool.submit(about, name, lang), pool.submit(common_names, name, lang)
+        looks = None if entry else pool.submit(article, name, lang)
         photos = {slot: job.result() for slot, job in photos.items()}
         page, names = page.result(), names.result()
     link = page.get("content_urls", {}).get("mobile", {}).get("page", "")
     if page.get("originalimage") and page.get("thumbnail"):
         photos["tree"].append({"small": page["thumbnail"]["source"], "large": page["thumbnail"]["source"],
                                "credit": "Wikipedia", "page": link})
-    return {"photos": photos, "about": page.get("extract", ""), "about_link": link,
-            "about_lang": page.get("lang", ""), "common": names}
+    facts = {"origin": entry["origin"], "poison": entry["poison"], "height": entry["height"],
+             "guide": entry.get(lang) or entry["en"]} if entry else looks.result()
+    return {"photos": photos, "about": shorten(page.get("extract", ""), 420), "about_link": link,
+            "about_lang": page.get("lang", ""), "common": merge_names(guide_names(key_of(name), lang), names), **facts}
 
 
 # --- The access code -------------------------------------------------------------
@@ -659,6 +762,8 @@ def self_check():
     other = [{"name": "Platanus ×hispanica Münchh.", "score": 0.7}]
     pair_synonyms(rows, other)
     assert judge(*combine(rows, other)) == "sure"
+    assert len(GUIDE) > 50 and all(len(e["en"]) == len(e["it"]) == 4 for e in GUIDE.values())
+    assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)
     assert callable(serve) and callable(supervise)
     print("ok")

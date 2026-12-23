@@ -15,8 +15,9 @@ def text(name):
     return (HERE / "src" / name).read_text(encoding="utf-8")
 
 
-page, login = text("page.html"), text("login.html")
-assert '"""' not in page + login, "Triple quotes would end the Python string"
+page = text("page.html").replace("/*TEXTS*/", text("texts.js"))
+login, trees = text("login.html"), text("trees.txt")
+assert '"""' not in page + login + trees, "Triple quotes would end the Python string"
 icon = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()
 lines = "\n".join('    "%s"' % icon[i:i + 100] for i in range(0, len(icon), 100))
 
@@ -24,7 +25,7 @@ result = HERE / "tree_app.py"
 result.write_bytes((
     text("server.py")
     + "\n\n# --- The page ------------------------------------------------------------------\n\nICON = (\n"
-    + lines + '\n)\n\nPAGE = r"""' + page + '"""\n\nLOGIN = r"""' + login + '"""\n'
+    + lines + '\n)\n\nPAGE = r"""' + page + '"""\n\nLOGIN = r"""' + login + '"""\n\nGUIDE = read_guide(r"""' + trees + '""")\n'
     + '\n\nif __name__ == "__main__":\n    main()\n'
 ).encode("utf-8"))
 subprocess.run([sys.executable, str(result), "--check"], check=True)

@@ -2,8 +2,9 @@
 
 A small web app that identifies a tree from photos. It asks two services,
 [Pl@ntNet](https://plantnet.org/) and [FlorID](https://florid.ch/), and combines
-their answers. When they don't agree, it shows the candidates side by side with
-pictures of the whole tree, trunk, leaves and fruits. In English and Italian.
+their answers. The best match comes first, with its confidence, pictures, height and
+how to recognise it. Swipe for up to four other candidates. Every tree is saved in a
+library on the device. In English and Italian.
 
 It works best with a close-up of one leaf.
 
@@ -39,7 +40,9 @@ Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.
 | File | What it holds |
 |---|---|
 | `src/server.py` | Requests, combining the answers, access code, updates |
-| `src/page.html` | The app itself, with its texts in both languages |
+| `src/page.html` | The app itself |
+| `src/texts.js` | Its texts in both languages |
+| `src/trees.txt` | The field guide: height, origin, leaves, trunk and fruits of 60 common trees |
 | `src/login.html` | The access code page |
 
 The limits that decide when a result counts as certain are at the top of `src/server.py`.
@@ -52,6 +55,9 @@ The limits that decide when a result counts as certain are at the top of `src/se
 - FlorID by WSL and InfoFlora
 - Pictures from Pl@ntNet and Wikimedia Commons, descriptions from Wikipedia, names
   from GBIF
+
+The field guide was written from general knowledge and not checked against a flora.
+Corrections are welcome. The confidence is an estimate made from both services' scores.
 
 Never eat anything based on a result of this app.
 
