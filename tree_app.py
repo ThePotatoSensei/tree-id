@@ -20,6 +20,7 @@ import html
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import ssl
@@ -75,7 +76,7 @@ SERVER_MODE = os.environ.get("TREE_ID_SERVER") == "1"
 settings = dict(DEFAULTS)
 busy = threading.BoundedSemaphore(4)        # identifications at the same time
 PHOTO_PAUSE = 1.0           # seconds between two pictures asked from Wikimedia
-RESULT = 2                  # goes up when saved results should be counted again
+RESULT = 3                  # goes up when saved results should be counted again
 quota = {"left": None}                      # Pl@ntNet identifications left today, for everyone
 
 # --- How certain is a result? -------------------------------------------------
@@ -370,7 +371,7 @@ def rank(plantnet, florid, lang):
             "plantnet": p.get(key), "florid": f.get(key),
             "confidence": round(min(trust[key], 0.99), 3)})
     listing = lambda t, rows: [
-        {"name": pretty(next(r for r in rows if r["key"] == k)["name"]), "score": round(v, 4)}
+        {"name": pretty(next(r for r in rows if r["key"] == k)["name"]), "guide": guide_key(k), "score": round(v, 4)}
         for k, v in sorted(t.items(), key=lambda kv: -kv[1])[:10]]
     result["plantnet_top"], result["florid_top"] = listing(p, plantnet), listing(f, florid)
     return result
@@ -393,22 +394,49 @@ def recount(data):
 # --- The field guide -----------------------------------------------------------
 
 PARTS = ("leaf", "bark", "fruit", "tip")
-CONIFERS = {"abies", "picea", "larix", "pinus", "pseudotsuga", "taxus", "cedrus", "sequoiadendron"}
-OTHER_NAMES = {"aria edulis": "sorbus aria", "platanus acerifolia": "platanus hispanica"}
+CONIFERS = {"abies", "picea", "larix", "pinus", "pseudotsuga", "taxus", "cedrus", "sequoiadendron", "sequoia",
+            "metasequoia", "taxodium", "cryptomeria", "cunninghamia", "cupressus", "chamaecyparis", "thuja",
+            "platycladus", "calocedrus", "juniperus", "araucaria", "sciadopitys", "tsuga"}
+PALMS = {"trachycarpus", "chamaerops", "phoenix"}
+HYBRIDS = {"platanus hispanica", "tilia europaea", "populus canadensis", "salix fragilis", "cupressus leylandii",
+           "aesculus carnea", "magnolia soulangeana"}
+# Other scientific names that the services or Wikipedia use for trees in the guide.
+OTHER_NAMES = {
+    "platanus acerifolia": "platanus hispanica", "aria edulis": "sorbus aria",
+    "torminalis glaberrima": "sorbus torminalis", "cormus domestica": "sorbus domestica",
+    "scandosorbus intermedia": "sorbus intermedia", "crataegus germanica": "mespilus germanica",
+    "rhaphiolepis bibas": "eriobotrya japonica", "hesperocyparis arizonica": "cupressus arizonica",
+    "hesperocyparis glabra": "cupressus arizonica", "cupressus glabra": "cupressus arizonica",
+    "cuprocyparis leylandii": "cupressus leylandii", "hesperotropsis leylandii": "cupressus leylandii",
+    "cupressocyparis leylandii": "cupressus leylandii", "thuja orientalis": "platycladus orientalis",
+    "alnus viridis": "alnus alnobetula", "betula alba": "betula pubescens", "betula verrucosa": "betula pendula",
+    "quercus sessiliflora": "quercus petraea", "quercus pedunculata": "quercus robur",
+    "fraxinus oxycarpa": "fraxinus angustifolia", "tilia vulgaris": "tilia europaea",
+    "ulmus campestris": "ulmus minor", "ulmus procera": "ulmus minor", "ulmus carpinifolia": "ulmus minor",
+    "populus euramericana": "populus canadensis", "salix sepulcralis": "salix babylonica",
+    "salix pendulina": "salix babylonica", "salix euxina": "salix fragilis", "salix rubens": "salix fragilis",
+    "malus pumila": "malus domestica", "prunus amygdalus": "prunus dulcis", "sophora japonica": "styphnolobium japonicum",
+    "rhus hirta": "rhus typhina", "camphora officinarum": "cinnamomum camphora", "cerasus avium": "prunus avium",
+    "padus avium": "prunus padus", "padus serotina": "prunus serotina", "laurocerasus officinalis": "prunus laurocerasus",
+    "poncirus trifoliata": "citrus trifoliata", "frangula dodonei": "frangula alnus", "benthamidia japonica": "cornus kousa",
+    "benthamidia florida": "cornus florida", "elaeagnus rhamnoides": "hippophae rhamnoides",
+}
 
 
 def read_guide(trees, pictures):
     table = lambda text: [line.split("|") for line in text.splitlines() if line and line[0] != "#"]
     guide = {}
-    for key, en, it, height, origin, poison, *rest, like in table(trees):
-        genus = key.split()[0]
+    for place, (key, en, it, height, origin, poison, *rest, like) in enumerate(table(trees)):
+        genus, epithet = key.split()
         guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "poison": int(poison),
-                      "height": [int(n) for n in height.split("-")], "like": like,
-                      "kind": "conifer" if genus in CONIFERS else "palm" if genus == "trachycarpus" else "broad",
-                      "name": pretty(key.replace(" hispanica", " × hispanica")).capitalize(),
-                      "en": dict(zip(PARTS, rest[0::2])), "it": dict(zip(PARTS, rest[1::2]))}
+                      "height": [int(n) for n in height.split("-")], "like": like, "common": place < 60,
+                      "kind": "conifer" if genus in CONIFERS else "palm" if genus in PALMS else "broad",
+                      "name": "%s %s%s" % (genus.capitalize(), "× " if key in HYBRIDS else "", epithet),
+                      "en": dict(zip(PARTS, rest[0::2])), "it": dict(zip(PARTS, rest[1::2])),
+                      "files": {slot: [] for slot in ("tree", "bark", "leaf", "fruit")}}
     for key, *files in table(pictures):
-        guide[key]["files"] = dict(zip(("tree", "bark", "leaf", "fruit"), files))
+        guide[key]["files"] = {slot: ids.split(",") if ids else []
+                               for slot, ids in zip(("tree", "bark", "leaf", "fruit"), files)}
     return guide
 
 
@@ -431,43 +459,45 @@ def merge_names(*lists):
 
 
 # Wikimedia refuses pictures that are asked for too fast. So this program fetches the
-# guide's pictures slowly, keeps them in a temporary folder and serves them itself.
-album = {"photos": {}, "asked": 0.0, "lock": threading.Lock()}
+# first picture of every part slowly, keeps it in a temporary folder and serves it itself.
+# Phones ask Wikimedia for the others.
+album = {"photos": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
 PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
+KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(2)
 
 
-def photo_id(name):
-    return hashlib.sha256(name.encode()).hexdigest()[:16]
+def first_photos(slot):
+    return [entry["files"][slot][0] for entry in GUIDE.values() if entry["files"][slot]]
 
 
 def photo_file(wanted, tries=2):
-    """The bytes of a picture of the guide, or None."""
-    name = next((n for n in album["photos"] if photo_id(n) == wanted), None)
+    """The bytes of a picture of the guide, by its number, or None."""
     path = PHOTO_FOLDER / (wanted + ".jpg")
     if path.is_file():
         return path.read_bytes()
-    if not name:
+    if wanted not in album["photos"]:
         return None
     with fetching:
         for attempt in range(tries):
             if path.is_file():
                 return path.read_bytes()
-            request = urllib.request.Request(album["photos"][name]["source"], headers={"User-Agent": AGENT})
+            request = urllib.request.Request(album["photos"][wanted]["source"], headers={"User-Agent": AGENT})
             try:
                 with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
                     data = reply.read(3_000_000)
                 break
             except OSError as err:          # 429 means: too fast
                 if attempt + 1 == tries:
-                    print("No picture %s: %s" % (name, err))
+                    print("No picture %s: %s" % (wanted, err))
                     return None
                 time.sleep(4 * (attempt + 1))
     try:
         PHOTO_FOLDER.mkdir(exist_ok=True)
-        half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
-        half.write_bytes(data)
-        half.replace(path)
+        if shutil.disk_usage(PHOTO_FOLDER).free > KEEP_FREE + len(data):
+            half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
+            half.write_bytes(data)
+            half.replace(path)
     except OSError:                         # no space: then it's asked for again next time
         pass
     return data
@@ -475,47 +505,53 @@ def photo_file(wanted, tries=2):
 
 def gather_photos():
     """Runs in the background after every start."""
-    guide_photos()
-    files = {photo_id(entry["files"][slot]) for entry in GUIDE.values() for slot in SLOTS if entry["files"][slot]}
+    guide_answer()
+    files = {number for slot in SLOTS for number in first_photos(slot)}
     for old in PHOTO_FOLDER.glob("*.*") if PHOTO_FOLDER.is_dir() else []:
         if old.stem not in files or old.suffix != ".jpg":
             old.unlink(missing_ok=True)     # a picture that was replaced, or half of one
-    for slot in ("leaf", "tree", "bark", "fruit"):
-        for entry in GUIDE.values():
-            wanted = photo_id(entry["files"][slot])
-            if entry["files"][slot] and not (PHOTO_FOLDER / (wanted + ".jpg")).is_file():
-                photo_file(wanted, 4)
+    for slot in ("leaf", "tree", "fruit", "bark"):
+        for number in first_photos(slot):
+            path = PHOTO_FOLDER / (number + ".jpg")
+            if not path.is_file():
+                photo_file(number, 4)
+                if not path.is_file() and PHOTO_FOLDER.is_dir() and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE * 1.1:
+                    return print("No room for more pictures of the guide. The others come from Wikimedia.")
                 time.sleep(PHOTO_PAUSE)
     print("The guide's pictures are ready.")
 
 
 def guide_photos():
-    """The hand-picked pictures of the guide, asked from Commons once a day."""
-    wanted = {name for entry in GUIDE.values() for name in entry["files"].values() if name}
+    """What Commons says about the pictures of the guide, asked once a day."""
+    wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
+    pause = 86400 if len(album["photos"]) == len(wanted) else 300
+    if time.time() - album["asked"] > pause or not album["asked"]:
+        album["asked"] = time.time()
+        numbers = sorted(wanted - album["photos"].keys() if pause == 300 else wanted)
+        with ThreadPoolExecutor(3) as pool:
+            for found in pool.map(numbered_photos, [numbers[i:i + 50] for i in range(0, len(numbers), 50)]):
+                album["photos"].update(found)
+        album["mark"] = ""
+        print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
+    return album["photos"]
+
+
+def guide_answer():
+    """The whole guide for the app, already compressed, and a mark that changes with it."""
     with album["lock"]:
-        pause = 86400 if len(album["photos"]) == len(wanted) else 300
-        if time.time() - album["asked"] > pause or not album["asked"]:
-            album["asked"] = time.time()
-            names = sorted(wanted)
-            with ThreadPoolExecutor(3) as pool:
-                for found in pool.map(named_photos, [names[i:i + 40] for i in range(0, len(names), 40)]):
-                    album["photos"].update({n: {**photo, "source": photo["small"]} for n, photo in found.items()})
-            print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
-        return dict(album["photos"])
-
-
-def guide_photo_sets():
-    photos = {name: {**photo, "small": "/photo/" + photo_id(name)} for name, photo in guide_photos().items()}
-    for photo in photos.values():
-        photo.pop("source", None)
-    return {key: {slot: [photos[name]] for slot, name in entry["files"].items() if name in photos}
-            for key, entry in GUIDE.items()}
-
-
-def whole_guide():
-    sets = guide_photo_sets()
-    return [{**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets[key]}
-            for key, entry in GUIDE.items()]
+        photos = guide_photos()
+        if not album["mark"]:
+            guide = []
+            for key, entry in GUIDE.items():
+                sets = {}
+                for slot, numbers in entry["files"].items():
+                    sets[slot] = [{k: v for k, v in photos[n].items() if k != "source"} for n in numbers if n in photos]
+                    if sets[slot] and numbers[0] in photos:
+                        sets[slot][0]["small"] = "/photo/" + numbers[0]
+                guide.append({**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets})
+            plain = json.dumps(guide, ensure_ascii=False, separators=(",", ":")).encode()
+            album["guide"], album["mark"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
+        return album["guide"], album["mark"]
 
 
 # --- Pictures and text about a species ----------------------------------------
@@ -562,7 +598,7 @@ def read_photo(page):
     meta = info.get("extmetadata", {})
     plain = lambda f: html.unescape(re.sub(r"<[^>]+>", "", meta.get(f, {}).get("value", ""))).strip()
     author = " ".join(plain("Artist").split())[:60] or "Unknown author"
-    medium = info["thumburl"]
+    medium = info["thumburl"].split("?")[0]
     return {"small": medium.replace("/960px-", "/500px-"), "medium": medium,
             "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
             "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
@@ -570,15 +606,18 @@ def read_photo(page):
 
 
 def named_photos(names):
-    """Looks up pictures by file name. Files that were renamed are found too."""
-    answer = commons(post=True, titles="|".join("File:" + n for n in names), redirects=1, **IMAGE_INFO)
-    moved = {m["to"]: m["from"] for m in answer.get("redirects", [])}
-    found = {}
-    for page in answer.get("pages", []):
-        photo = read_photo(page)
-        if photo:
-            found[moved.get(page["title"], page["title"])[5:]] = photo
-    return found
+    """Looks up pictures by file name."""
+    answer = commons(post=True, titles="|".join("File:" + n for n in names), **IMAGE_INFO)
+    photos = {page["title"][5:]: read_photo(page) for page in answer.get("pages", [])}
+    return {name: photo for name, photo in photos.items() if photo}
+
+
+def numbered_photos(numbers):
+    """Looks up pictures by their page number, which stays when a file is renamed."""
+    answer = commons(post=True, pageids="|".join(numbers), **IMAGE_INFO)
+    photos = {str(page.get("pageid")): read_photo(page) for page in answer.get("pages", [])}
+    return {number: {**photo, "source": photo["medium"].replace("/960px-", "/330px-")}
+            for number, photo in photos.items() if photo}
 
 
 def search_photos(slot, genus="", **query):
@@ -784,8 +823,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "TreeID", ""
     timeout = 60                # drops connections that stall
 
-    def send(self, status, content, content_type, cookie=None, keep="no-store"):
-        packed = len(content) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "") \
+    def send(self, status, content, content_type, cookie=None, keep="no-store", extra={}):
+        packed = not extra and len(content) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "") \
             and not content_type.startswith("image/")
         if packed:
             content = gzip.compress(content, 6)
@@ -799,8 +838,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
-        if cookie:
-            self.send_header("Set-Cookie", cookie)
+        for name, value in {**extra, **({"Set-Cookie": cookie} if cookie else {})}.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(content)
 
@@ -824,14 +863,22 @@ class Handler(BaseHTTPRequestHandler):
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
         elif not self.allowed():
             self.send_json(401, {"error": "login"})
-        elif re.fullmatch(r"/photo/[0-9a-f]{16}", path):
+        elif re.fullmatch(r"/photo/\d{1,12}", path):
             data = photo_file(path[7:])
             if data:
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
             else:
                 self.send(503, b"Try again", "text/plain")
         elif path == "/guide":
-            self.send_json(200, whole_guide())
+            content, mark = guide_answer()
+            if self.headers.get("If-None-Match") == mark:
+                self.send_response(304)
+                self.send_header("ETag", mark)
+                self.end_headers()
+            else:
+                packed = "gzip" in self.headers.get("Accept-Encoding", "")
+                self.send(200, content if packed else gzip.decompress(content), "application/json", keep="private, no-cache",
+                          extra={"ETag": mark, **({"Content-Encoding": "gzip"} if packed else {})})
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -956,7 +1003,7 @@ def self_check():
     rows = [{"key": "quercus robur", "score": 0.64}, {"key": "quercus petraea", "score": 0.12}]
     other = [{"key": "quercus robur", "score": 0.004}, {"key": "fagus sylvatica", "score": 0.05}]
     assert 0.55 < combine(rows, other)[2]["quercus robur"] < 0.7
-    assert len(GUIDE) > 50 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
+    assert len(GUIDE) > 200 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)
@@ -1220,7 +1267,7 @@ button:disabled { opacity:.45; cursor:default; }
 .top { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; }
 
 .tabs { position:fixed; z-index:5; left:0; right:0; bottom:0; display:flex; justify-content:center; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
-.tabs a { flex:1; max-width:160px; display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 2px 7px; color:var(--soft); font-size:13px; font-weight:600; line-height:1.2; text-decoration:none; }
+.tabs a { flex:1 1 auto; max-width:130px; display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 0 7px; color:var(--soft); font-size:12.5px; letter-spacing:-.01em; font-weight:600; line-height:1.2; text-decoration:none; }
 .tabs a[aria-current] { color:var(--main); }
 .tabs svg { width:26px; height:26px; }
 
@@ -1334,9 +1381,46 @@ footer { margin-top:28px; }
 .ownbar { position:sticky; top:0; z-index:3; display:flex; gap:8px; align-items:center; margin:10px -16px 0; padding:calc(8px + env(safe-area-inset-top)) 16px 8px; background:var(--bg); border-bottom:1px solid var(--line); }
 .ownbar button { flex:none; width:92px; height:92px; min-height:0; padding:0; border:0; border-radius:12px; overflow:hidden; } .ownbar img { width:100%; height:100%; object-fit:cover; }
 
+/* ---- Quiz ---- */
+.quizhead { display:grid; gap:4px; margin-bottom:14px; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chips button { min-height:44px; padding:6px 15px; border:1px solid var(--line); border-radius:22px; background:var(--card); color:var(--ink); font-size:16px; font-weight:500; }
+.chips button[aria-pressed=true] { background:var(--main); border-color:var(--main); color:var(--onmain); font-weight:600; }
+.chips small { font-size:14px; opacity:.8; font-weight:500; }
+body.playing .tabs { display:none; }
+#view-play { padding-top:calc(8px + env(safe-area-inset-top)); padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+#view-play.answered { padding-bottom:calc(330px + env(safe-area-inset-bottom)); }
+.steps { height:8px; border-radius:4px; background:var(--empty); overflow:hidden; } .steps i { display:block; height:100%; background:var(--main); border-radius:4px; transition:width .25s; }
+.clock { height:4px; margin-top:4px; border-radius:2px; overflow:hidden; } .clock i { display:block; height:100%; background:var(--mid); transform-origin:left; animation:clock linear forwards; }
+@keyframes clock { to { transform:scaleX(0); } }
+.shown { position:relative; display:block; width:100%; height:min(44vh,390px); min-height:210px; margin-top:12px; padding:0; border:0; border-radius:20px; overflow:hidden; background:var(--empty); }
+.shown img { width:100%; height:100%; object-fit:cover; display:block; }
+.asked { margin:14px 0 10px; font:700 23px/1.2 var(--serif); }
+.options { display:grid; gap:8px; }
+.options button { justify-content:space-between; min-height:52px; padding:8px 16px; border:1.5px solid var(--line); background:var(--card); color:var(--ink); text-align:left; }
+.options button span { overflow-wrap:anywhere; } .options em { display:block; font:italic 15px/1.3 var(--serif); color:var(--soft); }
+.options.pics { grid-template-columns:1fr 1fr; } .options.pics button { position:relative; padding:0; aspect-ratio:1; border-width:3px; border-radius:18px; overflow:hidden; }
+.options.pics img { width:100%; height:100%; object-fit:cover; display:block; }
+.options.pics .tag { left:6px; right:6px; bottom:6px; text-align:center; line-height:1.25; padding:4px 6px; }
+.options button:disabled { opacity:1; } .options button.dim { opacity:.5; }
+.options button.yes { border-color:var(--main); background:var(--main); color:var(--onmain); } .options button.yes em { color:inherit; }
+.options button.no { border-color:var(--bad); background:var(--badbg); color:var(--bad); } .options button.no em { color:inherit; }
+.typing { display:grid; grid-template-columns:1fr auto; gap:8px; } .typing input { width:100%; min-height:52px; padding:8px 14px; font:inherit; font-size:18px; color:inherit; background:var(--card); border:1.5px solid var(--line); border-radius:12px; }
+.verdict { position:fixed; z-index:6; left:0; right:0; bottom:0; padding:16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius:22px 22px 0 0; background:var(--card); box-shadow:0 -6px 30px rgba(0,0,0,.22); }
+.verdict > div { max-width:640px; margin:0 auto; }
+.verdict strong { display:block; font:700 23px/1.2 var(--serif); } .verdict.good strong { color:var(--main); } .verdict.poor strong { color:var(--bad); }
+.verdict p { margin-top:6px; font-size:16px; line-height:1.4; }
+.verdict .acts { grid-template-columns:auto 1fr; }
+.total { margin-top:10px; font:700 64px/1 var(--serif); color:var(--main); font-variant-numeric:tabular-nums; }
+.review { display:grid; gap:8px; margin-top:20px; }
+.review button { display:grid; grid-template-columns:64px 1fr auto; gap:12px; justify-content:stretch; padding:6px 14px 6px 6px; border:1px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); text-align:left; font-weight:400; }
+.review img { width:64px; height:64px; border-radius:10px; object-fit:cover; background:var(--empty); }
+.review b { display:block; font-family:var(--serif); font-size:18px; } .review small { display:block; font-size:14px; color:var(--soft); }
+.review i { font-style:normal; font-weight:700; font-size:20px; color:var(--main); } .review i.x { color:var(--bad); }
+
 /* ---- Library, guide and settings ---- */
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-top:16px; }
-.find { position:relative; display:block; min-height:0; padding:0; border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); overflow:hidden; text-align:left; font-weight:400; }
+.find { position:relative; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:0; min-height:0; padding:0; border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); overflow:hidden; text-align:left; font-weight:400; }
 .find img,.find .blank { width:100%; aspect-ratio:1; height:auto; object-fit:cover; display:grid; background:var(--empty); }
 .find span { display:block; padding:0 12px; }
 .find .n { padding-top:9px; font:700 18px/1.2 var(--serif); overflow-wrap:anywhere; }
@@ -1422,7 +1506,12 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
   <input type="search" id="search" data-hint="search" autocomplete="off">
   <div class="filters" id="filters"></div>
   <div id="trees"></div>
+  <p class="soft" style="margin-top:20px" data-t="nevereat"></p>
 </main>
+
+<main id="view-quiz" hidden></main>
+<main id="view-play" hidden></main>
+<main id="view-score" hidden></main>
 
 <main id="view-settings" hidden>
   <h1 data-t="settings" tabindex="-1"></h1>
@@ -1458,6 +1547,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
   <a href="#home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-8M12 16l-4-3.5M12 14.500l3.500-3"/><path d="M12 3a5 5 0 0 0-4.700 3.300A4.500 4.500 0 0 0 7.500 15h9a4.500 4.500 0 0 0 .2-8.700A5 5 0 0 0 12 3z"/></svg><span data-t="identify"></span></a>
   <a href="#library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="4" width="7" height="7" rx="1.500"/><rect x="13.500" y="4" width="7" height="7" rx="1.500"/><rect x="3.500" y="14" width="7" height="6.500" rx="1.500"/><rect x="13.500" y="14" width="7" height="6.500" rx="1.500"/></svg><span data-t="library"></span></a>
   <a href="#guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.500C10 5 7 4.500 3.500 4.800v13.400c3.500-.3 6.500.2 8.500 1.700 2-1.500 5-2 8.500-1.700V4.800C17 4.500 14 5 12 6.500zM12 6.500v13.400"/></svg><span data-t="guide"></span></a>
+  <a href="#quiz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.500a8 8 0 0 1-11.600 7.100L4 20l1.400-4.400A8 8 0 1 1 20 11.500z"/><path d="M9.700 9.600a2.400 2.400 0 1 1 3.400 2.200c-.8.4-1.100.8-1.100 1.500M12 15.800v.1"/></svg><span data-t="quiz"></span></a>
   <a href="#settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg><span data-t="settings"></span></a>
 </nav>
 
@@ -1502,7 +1592,7 @@ en: {
   unsurealone: "Only one service answered, and it isn't confident.", unsureboth: "Several trees are possible.",
   each: "What each service said", noanswer: "no answer", notknown: "doesn't know this species", notsuggested: "didn't suggest it", under: "under 1%",
   counted: s => s + " recognised little in this photo, so it hardly counted.", itsfirst: "First choice: ",
-  also: "Also called ", nexttree: "Next possibility: ", mine: "This is my tree", ismine: "Your tree", other: "It's a different tree",
+  also: "Also called ", nexttree: "Next possibility: ", itsmine: "This is my tree", ismine: "Your tree", other: "It's a different tree",
   pickother: "Tap the tree it really is.", compare: "Compare", comparewith: "Compare with ", versus: "Compare", same: "This one",
   size: "How big it gets", metres: (a, b) => b ? a + "–" + b + "\u00a0m" : "about " + a + "\u00a0m", floors: n => "As tall as a building with " + n + " floors", origin: "In Switzerland",
   origins: { N: "Native", S: "Native in the south", A: "Brought long ago", P: "Planted, not native", I: "Introduced, invasive" },
@@ -1513,8 +1603,15 @@ en: {
   nolibrary: "This browser doesn't allow saving here. Private windows often block it.", confirmed: "Confirmed",
   counts: (n, s) => n + (n === 1 ? " tree" : " trees") + ", " + s + " species",
   safari: "Tip: add this page to your Home Screen. Safari may delete the library if you don't open the page for a week.",
-  guide2: n => "The trees you're most likely to meet. Found so far: " + n + ".", search: "Search a name", all: "All", broad: "Leafy", conifer: "Conifers", native: "Native", found: "Found",
-  nothing: "No tree matches.", noguide: "The guide couldn't be loaded. Check your internet.", yourphotos: "Your photos of it",
+  guide2: (all, n) => all + " trees and large shrubs you can meet in Switzerland. Found so far: " + n + ".", search: "Search a name", all: "All", broad: "Leafy", conifer: "Conifers", native: "Native", small: "Small, up to 8 m", poisonous: "Poisonous", found: "Found",
+  quiz: "Quiz", start: "Start", quiz1: "Look at a picture and guess the tree.", known: (n, all) => "You know " + n + " of " + all + " trees.", streak: n => "Best streak: " + n + ".",
+  showme: "What do you want to see?", which: "Which trees?", kind: "How do you answer?", level: "How similar are the choices?", choices: "How many choices?", length: "How many questions?", naming: "Which names?", time: "Time for each question",
+  common: "The 60 most common", mine: "Those I found", missed: "My mistakes", toname: "Picture, choose the name", topicture: "Name, choose the picture", totype: "Picture, type the name", mixed: "Mixed",
+  easy: "Very different", medium: "A bit similar", hard: "Very similar", endless: "Endless", everyday: "Common", latin: "Latin", bothnames: "Both", notime: "No limit", seconds: n => n + " s",
+  toofew: "There are too few trees for this choice. Pick another one.", oneleast: "Keep at least one.", ask: "Which tree is this?", askwhich: n => "Which one is the " + n + "?", typehere: "Type the name", check: "Check", dontknow: "I don't know", genusonly: "Right group! Which one exactly?",
+  right: ["Right!", "Well done!", "Exactly!"], wrong: "It was", late: "Time's up. It was", next: "Next", finish: "See the result", stop: "End", run: n => n + " in a row", openpage: "More about it",
+  score: "Your result", scores5: ["Every expert started like this.", "A good start.", "Good, you know quite a few.", "Great, nearly all right.", "Perfect!"], practise: "Practise the mistakes", again: "Play again", change: "Change the quiz", reset: "Reset my progress", resetsure: "Forget which trees you know and your best streak?",
+  nevereat: "The facts come from general knowledge. Never eat anything based on this guide.", nothing: "No tree matches.", noguide: "The guide couldn't be loaded. Check your internet.", yourphotos: "Your photos of it",
   accuracy: "Who was right?", accuracy2: "Counted on the trees you confirmed.", accuracy0: "Tap “This is my tree” on your results. Then you'll see here who guesses best.", together: "Both together", outof: (n, of) => n + " of " + of,
   copy: "Copy test results", copy2: "The scores of your confirmed trees, without photos or places. They help to tune the app.", copied: "Copied.", notcopied: "Copying isn't possible in this browser.",
   errors: { certificate: "its certificate couldn't be checked", unreachable: "it couldn't be reached", unreadable: "it sent an unreadable answer",
@@ -1554,7 +1651,7 @@ it: {
   unsurealone: "Ha risposto un solo servizio, e senza molta sicurezza.", unsureboth: "Sono possibili più alberi.",
   each: "Cosa ha detto ogni servizio", noanswer: "nessuna risposta", notknown: "non conosce questa specie", notsuggested: "non l'ha proposta", under: "meno dell'1%",
   counted: s => s + " ha riconosciuto poco in questa foto, quindi ha contato pochissimo.", itsfirst: "Prima scelta: ",
-  also: "Detto anche ", nexttree: "Altra possibilità: ", mine: "È il mio albero", ismine: "Il tuo albero", other: "È un altro albero",
+  also: "Detto anche ", nexttree: "Altra possibilità: ", itsmine: "È il mio albero", ismine: "Il tuo albero", other: "È un altro albero",
   pickother: "Tocca l'albero che è davvero.", compare: "Confronta", comparewith: "Confronta con ", versus: "Confronto", same: "È questo",
   size: "Quanto cresce", metres: (a, b) => b ? a + "–" + b + "\u00a0m" : "circa " + a + "\u00a0m", floors: n => "Alto come un palazzo di " + n + " piani", origin: "In Svizzera",
   origins: { N: "Autoctono", S: "Autoctono al sud", A: "Portato in antichità", P: "Piantato, non autoctono", I: "Introdotto, invasivo" },
@@ -1565,8 +1662,15 @@ it: {
   nolibrary: "Questo browser non permette di salvare qui. Spesso succede nelle finestre private.", confirmed: "Confermato",
   counts: (n, s) => n + (n === 1 ? " albero" : " alberi") + ", " + s + " specie",
   safari: "Consiglio: aggiungi questa pagina alla schermata Home. Safari può cancellare la libreria se non apri la pagina per una settimana.",
-  guide2: n => "Gli alberi che puoi incontrare più facilmente. Trovati finora: " + n + ".", search: "Cerca un nome", all: "Tutti", broad: "Latifoglie", conifer: "Conifere", native: "Autoctoni", found: "Trovati",
-  nothing: "Nessun albero corrisponde.", noguide: "Non è stato possibile caricare la guida. Controlla internet.", yourphotos: "Le tue foto",
+  guide2: (all, n) => all + " alberi e grandi arbusti che puoi incontrare in Svizzera. Trovati finora: " + n + ".", search: "Cerca un nome", all: "Tutti", broad: "Latifoglie", conifer: "Conifere", native: "Autoctoni", small: "Piccoli, fino a 8 m", poisonous: "Velenosi", found: "Trovati",
+  quiz: "Quiz", start: "Inizia", quiz1: "Guarda una foto e indovina l'albero.", known: (n, all) => "Conosci " + n + " alberi su " + all + ".", streak: n => "Serie migliore: " + n + ".",
+  showme: "Cosa vuoi vedere?", which: "Quali alberi?", kind: "Come vuoi rispondere?", level: "Quanto si somigliano le risposte?", choices: "Quante risposte?", length: "Quante domande?", naming: "Quali nomi?", time: "Tempo per ogni domanda",
+  common: "I 60 più comuni", mine: "Quelli che ho trovato", missed: "I miei errori", toname: "Foto, scegli il nome", topicture: "Nome, scegli la foto", totype: "Foto, scrivi il nome", mixed: "Misto",
+  easy: "Molto diverse", medium: "Un po' simili", hard: "Molto simili", endless: "Senza fine", everyday: "Comuni", latin: "Latini", bothnames: "Entrambi", notime: "Senza limite", seconds: n => n + " s",
+  toofew: "Ci sono troppo pochi alberi per questa scelta. Scegline un'altra.", oneleast: "Lasciane almeno una.", ask: "Che albero è?", askwhich: n => "Qual è: " + n + "?", typehere: "Scrivi il nome", check: "Controlla", dontknow: "Non lo so", genusonly: "Gruppo giusto! Quale di preciso?",
+  right: ["Giusto!", "Ottimo!", "Esatto!"], wrong: "Era", late: "Tempo scaduto. Era", next: "Avanti", finish: "Vedi il risultato", stop: "Termina", run: n => n + " di fila", openpage: "Scopri di più",
+  score: "Il tuo risultato", scores5: ["Tutti gli esperti hanno iniziato così.", "Un buon inizio.", "Bene, ne conosci parecchi.", "Ottimo, quasi tutti giusti.", "Perfetto!"], practise: "Ripassa gli errori", again: "Gioca ancora", change: "Cambia il quiz", reset: "Azzera i miei progressi", resetsure: "Dimenticare gli alberi che conosci e la serie migliore?",
+  nevereat: "I dati vengono da conoscenze generali. Non mangiare mai nulla in base a questa guida.", nothing: "Nessun albero corrisponde.", noguide: "Non è stato possibile caricare la guida. Controlla internet.", yourphotos: "Le tue foto",
   accuracy: "Chi aveva ragione?", accuracy2: "Calcolato sugli alberi che hai confermato.", accuracy0: "Tocca «È il mio albero» nei risultati. Poi qui vedrai chi indovina di più.", together: "Insieme", outof: (n, of) => n + " su " + of,
   copy: "Copia i risultati di prova", copy2: "I punteggi degli alberi confermati, senza foto né luoghi. Servono a regolare l'app.", copied: "Copiato.", notcopied: "In questo browser non è possibile copiare.",
   errors: { certificate: "non è stato possibile verificare il suo certificato", unreachable: "non è raggiungibile", unreadable: "ha dato una risposta illeggibile",
@@ -1580,7 +1684,7 @@ it: {
 let T = TEXT[prefs.lang] || TEXT.en;
 const explain = code => T.errors[code] || (/^http \d+$/.test(code) ? T.httperror(code.slice(5)) : T.errors.request);
 const MAX_BASE64 = 1390124;        // largest photo the services accept
-const RESULT = 2;                  // saved results of an older kind are counted again
+const RESULT = 3;                  // saved results of an older kind are counted again
 const SLOTS = ["tree", "leaf", "bark", "fruit"];
 const CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.700-2.500h6.600L17 8h3a1 1 0 0 1 1 1v9.500a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.600"/></svg>`;
 const $ = id => document.getElementById(id);
@@ -1607,7 +1711,7 @@ function loadGuide() {
   return guideLoad ||= fetch("/guide").then(r => r.ok ? r.json() : Promise.reject()).then(list => {
     for (const t of list) G.set(t.key, t);
     // The very first visitor may be faster than the pictures.
-    if (list.filter(t => t.photos.tree).length < 50) setTimeout(() => { guideLoad = null; }, 20000);
+    if (list.filter(t => (t.photos.leaf || []).length).length < list.length * .8) setTimeout(() => { guideLoad = null; }, 20000);
   }).catch(() => { guideLoad = null; });
 }
 const guideOf = tree => G.get(tree.guide) || [...G.values()].find(g => g.name === tree.name);
@@ -2000,7 +2104,7 @@ function card(tree, entry, i) {
     const mine = button("", "mine", () => choose(entry, entry.chosen === tree.name ? null : tree.name));
     marks.push(() => {
       const yes = entry.chosen === tree.name;
-      mine.textContent = yes ? "✓ " + T.ismine : T.mine; mine.setAttribute("aria-pressed", yes);
+      mine.textContent = yes ? "✓ " + T.ismine : T.itsmine; mine.setAttribute("aria-pressed", yes);
     });
     acts.append(mine);
     if (rival) acts.append(button(T.compare, null, () => compare(tree, rival, entry))); else acts.classList.add("one");
@@ -2087,16 +2191,16 @@ function fit() { if (deck && cards[active] && cards[active].box.offsetHeight) de
 new ResizeObserver(fit).observe(document.body);
 
 // ---- A tree of the guide ----
-let opened = null;                 // its key
+let opened = null, cameFrom = "guide";      // its key, and the page to go back to
 async function drawTree() {
   await loadGuide();
   const g = G.get(opened), box = $("view-tree");
   if (!g) return go("guide");
   const top = el("div", null, "top");
-  top.append(button("‹ " + T.guide, "quiet", () => go("guide")));
+  top.append(button("‹ " + (cameFrom === "guide" ? T.guide : T.back), "quiet", () => cameFrom === "guide" ? go("guide") : history.back()));
   drawDeck(box, [asTree(g)], null, top);
   let finds = [];
-  try { finds = (await store.list()).filter(f => chosenTree(f).name === g.name); } catch {}
+  try { finds = (await store.list()).filter(f => canon(chosenTree(f)) === g.name); } catch {}
   if (finds.length && deck.parentNode === box) {
     const own = el("section"), row = el("div", null, "row");
     row.append(...finds.map(f => findButton(f)));
@@ -2173,7 +2277,8 @@ const chosenTree = e => {
   const g = [...G.values()].find(x => x.name === e.chosen);
   return e.result.trees.find(t => t.name === e.chosen) || (g ? asTree(g) : { name: e.chosen, common: [], photos: {} });
 };
-const settled = e => e.chosen || e.result.verdict === "sure" ? chosenTree(e).name : null;
+const canon = tree => { const g = guideOf(tree); return g ? g.name : tree.name; };      // one name for all synonyms
+const settled = e => e.chosen || e.result.verdict === "sure" ? canon(chosenTree(e)) : null;
 
 async function smaller(url, longest, square) {
   const img = new Image();
@@ -2244,7 +2349,7 @@ async function drawLibrary() {
   grid.append(...finds.map(f => findButton(f, true)));
   const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
   const iphone = "standalone" in navigator && !standalone;
-  box.replaceChildren(...[el("p", T.counts(finds.length, new Set(finds.map(f => chosenTree(f).name)).size), "soft"), iphone && el("p", T.safari, "soft"), grid].filter(Boolean));
+  box.replaceChildren(...[el("p", T.counts(finds.length, new Set(finds.map(f => canon(chosenTree(f)))).size), "soft"), iphone && el("p", T.safari, "soft"), grid].filter(Boolean));
 }
 
 // ---- Guide ----
@@ -2257,17 +2362,17 @@ async function drawGuide() {
   let finds = [];
   try { finds = await store.list(); } catch {}
   const found = new Set(finds.map(settled).filter(Boolean)), all = [...G.values()];
-  $("guidetext").textContent = picking ? T.pickother : T.guide2(all.filter(g => found.has(g.name)).length);
-  $("filters").replaceChildren(...["all", "broad", "conifer", "native", "found"].map(f => { const b = button(T[f], null, () => { filter = f; drawGuide(); }); b.setAttribute("aria-pressed", f === filter); return b; }));
+  $("guidetext").textContent = picking ? T.pickother : T.guide2(all.length, all.filter(g => found.has(g.name)).length);
+  $("filters").replaceChildren(...["all", "broad", "conifer", "native", "small", "poisonous", "found"].map(f => { const b = button(T[f], null, () => { filter = f; drawGuide(); }); b.setAttribute("aria-pressed", f === filter); return b; }));
   const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), words = plain($("search").value.trim());
-  const fits = g => ({ all: true, broad: g.kind !== "conifer", conifer: g.kind === "conifer", native: "NS".includes(g.origin) && g.origin, found: found.has(g.name) })[filter]
+  const fits = g => ({ all: true, broad: g.kind !== "conifer", conifer: g.kind === "conifer", native: g.origin && "NS".includes(g.origin), small: g.height[g.height.length - 1] <= 8, poisonous: g.poison > 0, found: found.has(g.name) })[filter]
     && plain([g.name, ...Object.values(g.names)].join(" ")).includes(words);
   const list = all.filter(fits).sort((a, b) => a.names[prefs.lang].localeCompare(b.names[prefs.lang], prefs.lang)), grid = el("div", null, "grid");
   grid.append(...list.map(g => {
     const b = button(null, "find", () => {
       if (picking) { const e = picking; picking = null; choose(e, g.name); current = e; go("result"); toast(T.ismine + ": " + g.names[prefs.lang]); }
-      else { opened = g.key; go("tree"); }
-    }), first = g.photos.leaf && g.photos.leaf[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
+      else { opened = g.key; cameFrom = "guide"; go("tree"); }
+    }), first = ["leaf", "tree", "fruit", "bark"].flatMap(p => g.photos[p] || [])[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
     if (first) { img.alt = ""; img.loading = "lazy"; load(img, first, "small"); }
     b.append(img, el("span", g.names[prefs.lang], "n"), el("span", g.name, "d latin"));
     if (found.has(g.name)) b.append(el("span", "✓", "ok"));
@@ -2276,6 +2381,246 @@ async function drawGuide() {
   box.replaceChildren(list.length ? grid : el("p", T.nothing, "soft"));
 }
 $("search").oninput = () => drawGuide();
+
+// ---- Quiz ----
+const PARTS = ["leaf", "bark", "fruit", "tree"];
+const rules = Object.assign({ parts: PARTS.slice(), pool: "common", kind: "toname", level: "medium", choices: 4, length: 10, naming: "everyday", time: 0 }, prefs.quiz);
+let learned = { trees: {}, best: 0 };          // key: [right, wrong, right in a row]
+try { learned = Object.assign(learned, JSON.parse(localStorage.getItem("treeid-quiz"))); } catch {}
+const remember = () => { try { localStorage.setItem("treeid-quiz", JSON.stringify(learned)); } catch {} };
+let game = null, clock = 0;
+const random = list => list[Math.floor(Math.random() * list.length)];
+const shuffle = list => { list = list.slice(); for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
+const partsOf = g => rules.parts.filter(p => g.photos[p] && g.photos[p].length);
+
+function poolOf(name, found) {
+  return [...G.values()].filter(g => partsOf(g).length && ({ all: true, common: g.common, native: g.origin && "NS".includes(g.origin), broad: g.kind !== "conifer", conifer: g.kind === "conifer",
+    mine: found.has(g.name), missed: (learned.trees[g.key] || [0, 0, 1])[2] === 0 })[name]);
+}
+let foundTrees = new Set();
+async function drawQuiz() {
+  const box = $("view-quiz");
+  if (!G.size) box.replaceChildren(el("h1", T.quiz), el("p", T.loading, "soft"));
+  await loadGuide(); await updated;
+  if (!G.size) return box.replaceChildren(el("h1", T.quiz), el("p", T.noguide, "soft"));
+  try { foundTrees = new Set((await store.list()).map(settled).filter(Boolean)); } catch {}
+  const known = Object.values(learned.trees).filter(x => x[2] >= 2).length, missed = poolOf("missed", foundTrees).length;
+  const head = el("div", null, "quizhead"), title = el("h1", T.quiz);
+  title.tabIndex = -1;
+  head.append(title, el("p", T.quiz1 + (Object.keys(learned.trees).length ? " " + T.known(known, G.size) + (learned.best > 1 ? " " + T.streak(learned.best) : "") : ""), "soft"));
+  const start = button(T.start, "solid wide", () => begin()), parts = [head, start];
+  if (missed) parts.push(button(T.practise + " (" + missed + ")", "wide", () => begin(poolOf("missed", foundTrees))));
+  const save = change => { Object.assign(rules, change); keep({ quiz: { ...rules } }); drawQuiz(); };
+  const group = (label, items, on, press, extra) => {
+    const set = el("fieldset"), chips = el("div", null, "chips");
+    chips.append(...items.map(([value, text]) => {
+      const b = button(text, null, () => press(value));
+      if (extra) { const n = extra(value); b.append(el("small", String(n))); b.disabled = !n && !on(value); }
+      b.setAttribute("aria-pressed", on(value));
+      return b;
+    }));
+    set.append(el("legend", label), chips);
+    parts.push(set);
+  };
+  const one = (label, key, items, extra) => group(label, items, v => rules[key] === v, v => save({ [key]: v }), extra);
+  group(T.showme, PARTS.map(p => [p, T[p]]), p => rules.parts.includes(p), p => {
+    const next = rules.parts.includes(p) ? rules.parts.filter(x => x !== p) : [...rules.parts, p];
+    if (next.length) save({ parts: next }); else toast(T.oneleast);
+  });
+  one(T.which, "pool", ["common", "all", "native", "broad", "conifer", "mine", "missed"].map(p => [p, T[p]]), p => poolOf(p, foundTrees).length);
+  one(T.kind, "kind", ["toname", "topicture", "totype", "mixed"].map(k => [k, T[k]]));
+  if (rules.kind !== "totype") {
+    one(T.level, "level", ["easy", "medium", "hard"].map(l => [l, T[l]]));
+    one(T.choices, "choices", [2, 3, 4, 6].map(n => [n, String(n)]));
+  }
+  one(T.length, "length", [5, 10, 20, 0].map(n => [n, n ? String(n) : T.endless]));
+  one(T.time, "time", [0, 20, 10, 5].map(n => [n, n ? T.seconds(n) : T.notime]));
+  one(T.naming, "naming", ["everyday", "latin", "bothnames"].map(n => [n, T[n]]));
+  if (Object.keys(learned.trees).length) parts.push(button(T.reset, "wide quiet", () => { if (confirm(T.resetsure)) { learned = { trees: {}, best: 0 }; remember(); drawQuiz(); } }));
+  box.replaceChildren(...parts);
+}
+
+function begin(trees) {
+  const mistakes = trees || rules.pool === "missed";
+  trees = trees || poolOf(rules.pool, foundTrees);
+  if (!trees.length) return toast(T.toofew);
+  game = { trees, log: [], run: 0, used: new Set(), length: mistakes ? Math.min(trees.length, rules.length || 20) : rules.length };
+  game.now = question(); game.after = question();
+  go("play");
+}
+// Trees you got wrong come back more often, those you know less often.
+function question() {
+  let left = game.trees.filter(g => !game.used.has(g.key));
+  if (!left.length) { game.used.clear(); left = game.trees.filter(g => !game.now || g !== game.now.tree || game.trees.length === 1); }
+  const weight = g => { const x = learned.trees[g.key]; return !x ? 1.5 : x[2] === 0 ? 4 : x[2] === 1 ? 1.5 : .5; };
+  let at = Math.random() * left.reduce((sum, g) => sum + weight(g), 0), tree = left[left.length - 1];
+  for (const g of left) if ((at -= weight(g)) <= 0) { tree = g; break; }
+  game.used.add(tree.key);
+  const part = random(partsOf(tree)), photo = random(tree.photos[part]), kind = rules.kind === "mixed" ? random(["toname", "toname", "topicture"]) : rules.kind;
+  const q = { tree, part, photo, kind, start: 0 };
+  if (kind !== "totype") {
+    q.options = shuffle([tree, ...others(tree, part, rules.choices - 1)]);
+    q.photos = q.options.map(g => g === tree ? photo : random(g.photos[part]));
+  }
+  if (kind === "topicture") q.photos.forEach(p => { new Image().src = p.small; }); else { const img = new Image(); img.referrerPolicy = "no-referrer"; img.src = photo.medium; }
+  return q;
+}
+const genusOf = g => g.key.split(" ")[0];
+function others(tree, part, count) {
+  const usable = list => list.filter(g => g !== tree && g.photos[part] && g.photos[part].length);
+  let near = usable(game.trees);
+  if (near.length < count + 2) near = usable([...G.values()]);
+  const close = g => {
+    if (rules.level === "easy") return (genusOf(g) !== genusOf(tree) ? 10 : 0) + Math.random() * 9;
+    const kin = g.like === tree.key || tree.like === g.key, two = (G.get(tree.like) || {}).like === g.key || (G.get(g.like) || {}).like === tree.key || (g.like && g.like === tree.like);
+    const alike = (kin ? 8 : 0) + (genusOf(g) === genusOf(tree) ? 7 : 0) + (two ? 5 : 0) + (g.kind === tree.kind ? 4 : 0);
+    return rules.level === "hard" ? alike + Math.random() * 2 : (g.kind === tree.kind ? 10 : 0) + (alike > 4 ? -3 : 0) + Math.random() * 9;
+  };
+  if (rules.level === "hard") near = usable([...G.values()]).filter(g => game.trees.includes(g) || g.common || genusOf(g) === genusOf(tree));
+  return near.map(g => [close(g), g]).sort((a, b) => b[0] - a[0]).slice(0, count).map(x => x[1]);
+}
+const label = g => rules.naming === "latin" ? g.name : g.names[prefs.lang];
+const plainPhoto = (p, answered) => answered ? p : { ...p, page: "" };      // the page's address holds the name
+
+function drawPlay() {
+  const q = game.now, box = $("view-play"), number = game.log.length + (q.answer ? 0 : 1), top = el("div", null, "top"), steps = el("div", null, "steps"), done = el("i");
+  top.append(button("‹ " + T.stop, "quiet", () => { clearTimeout(clock); if (game.log.length) go("score"); else go("quiz"); }),
+    el("span", (game.length ? number + T.of + game.length : String(number)) + (game.run > 1 ? " · " + T.run(game.run) : ""), "soft"));
+  done.style.width = (game.length ? (number - 1 + (q.answer ? 1 : 0)) / game.length * 100 : 100) + "%";
+  steps.append(done);
+  const parts = [top, steps], unusable = () => { if (game.now === q && !q.answer) { game.now = game.after; game.after = question(); drawPlay(); } };
+  if (rules.time) {
+    const c = el("div", null, "clock"), bar = el("i"), passed = q.start ? (Date.now() - q.start) / 1000 : 0;
+    if (!q.answer) { q.start ||= Date.now(); bar.style.animationDuration = rules.time + "s"; bar.style.animationDelay = -passed + "s"; clock = setTimeout(() => answer(null, true), Math.max(0, rules.time - passed) * 1000); c.append(bar); }
+    parts.push(c);
+  }
+  if (q.kind === "topicture") {
+    parts.push(el("h1", T.askwhich(label(q.tree)), "asked"));
+    const grid = el("div", null, "options pics");
+    grid.append(...q.options.map((g, i) => {
+      const b = button(null, null, () => answer(g)), img = el("img");
+      img.alt = T[q.part] + " " + (i + 1); load(img, q.photos[i], "small", unusable);
+      b.append(img);
+      mark(b, g, q);
+      if (q.answer) b.append(el("span", label(g), "tag"));
+      return b;
+    }));
+    parts.push(grid);
+  } else {
+    const shot = button(null, "shown", () => view(T[q.part], [plainPhoto(q.photo, q.answer)])), img = el("img");
+    img.alt = T[q.part]; load(img, q.photo, "medium", unusable);
+    shot.append(img, el("span", T[q.part], "tag"));
+    parts.push(shot, el("h1", T.ask, "asked"));
+    if (q.kind === "totype") parts.push(typing(q));
+    else {
+      const list = el("div", null, "options");
+      list.append(...q.options.map(g => {
+        const b = button(null, null, () => answer(g)), text = el("span", label(g));
+        if (rules.naming === "bothnames") text.append(el("em", g.name));
+        b.append(text); mark(b, g, q);
+        if (q.answer && (g === q.tree || g === q.answer.pick)) b.append(el("span", g === q.tree ? "✓" : "✗"));
+        return b;
+      }));
+      parts.push(list);
+    }
+  }
+  if (q.answer) parts.push(verdict(q));
+  box.classList.toggle("answered", !!q.answer);
+  box.replaceChildren(...parts);
+  if (q.answer) box.querySelector(".verdict .solid").focus({ preventScroll: true });
+}
+function mark(b, g, q) {
+  if (!q.answer) return;
+  b.disabled = true;
+  b.classList.add(g === q.tree ? "yes" : g === q.answer.pick ? "no" : "dim");
+}
+function typing(q) {
+  const form = el("form", null, "typing"), input = el("input"), hint = el("p", "", "soft"), skip = button(T.dontknow, "quiet", () => answer(null)), wrap = el("div");
+  input.type = "text"; input.placeholder = T.typehere; input.setAttribute("aria-label", T.typehere); input.autocomplete = "off"; input.autocapitalize = "none"; input.spellcheck = false;
+  if (q.answer) { input.value = q.answer.typed || ""; input.disabled = true; }
+  const send = el("button", T.check, "solid"); send.type = "submit"; send.disabled = !!q.answer;
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    const result = judgeText(input.value, q.tree);
+    if (result === "genus" && !q.hinted) { q.hinted = true; hint.textContent = T.genusonly; input.select(); return; }
+    answer(result === "right" ? q.tree : null, false, input.value.trim());
+  };
+  form.append(input, send); wrap.append(form, hint);
+  if (!q.answer) { wrap.append(skip); if (desk) setTimeout(() => input.focus(), 50); }
+  return wrap;
+}
+const simple = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z ]/g, " ").replace(/\b(x|the|a|an|un|uno|una|il|lo|la|l|i|gli|le)\b/g, " ").replace(/\s+/g, " ").trim();
+function distance(a, b) {
+  let row = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) { let last = row[0]; row[0] = i; for (let j = 1; j <= b.length; j++) { const keepIt = row[j]; row[j] = Math.min(row[j] + 1, row[j - 1] + 1, last + (a[i - 1] === b[j - 1] ? 0 : 1)); last = keepIt; } }
+  return row[b.length];
+}
+// Small typing mistakes are fine, unless they make the name of another tree.
+function judgeText(typed, tree) {
+  const said = simple(typed), names = g => [g.name, ...Object.values(g.names)].map(simple);
+  const fits = g => Math.min(...names(g).map(n => distance(said, n) - Math.floor(n.length / 6))) ;
+  if (names(tree).includes(said)) return "right";
+  const exact = [...G.values()].find(g => names(g).includes(said));
+  if (!exact && fits(tree) <= 0) return "right";
+  const group = [genusOf(tree), simple(T.genera[genusOf(tree)] || "")];
+  return (exact && genusOf(exact) === genusOf(tree)) || group.some(n => n && distance(said, n) <= Math.floor(n.length / 6)) ? "genus" : "wrong";
+}
+
+function answer(pick, late, typed) {
+  const q = game && game.now;
+  if (!q || q.answer || $("view-play").hidden) return;
+  clearTimeout(clock);
+  const right = pick === q.tree;
+  q.answer = { pick, late, typed, right };
+  game.log.push(q);
+  game.run = right ? game.run + 1 : 0;
+  const x = learned.trees[q.tree.key] ||= [0, 0, 0];
+  x[right ? 0 : 1]++; x[2] = right ? x[2] + 1 : 0;
+  learned.best = Math.max(learned.best, game.run);
+  remember();
+  drawPlay();
+}
+function verdict(q) {
+  const { pick, late, right } = q.answer, box = el("div", null, "verdict " + (right ? "good" : "poor")), inner = el("div"), last = game.length && game.log.length >= game.length;
+  box.setAttribute("role", "status");
+  const say = (g, named) => { const p = el("p"); p.append(named ? el("b", label(g) + ". ") : "", T[q.part] + ": " + (q.part === "tree" ? T.metres(...g.height) + ". " + g[prefs.lang].tip : g[prefs.lang][q.part]) + "."); return p; };
+  inner.append(el("strong", right ? q.praise ||= random(T.right) : (late ? T.late : T.wrong) + ": " + label(q.tree)), say(q.tree, right));
+  if (pick && !right) inner.append(say(pick, true));
+  const acts = el("div", null, "acts");
+  acts.append(button(T.openpage, null, () => { opened = q.tree.key; cameFrom = "quiz"; go("tree"); }), button(last ? T.finish : T.next, "solid", advance));
+  inner.append(acts); box.append(inner);
+  return box;
+}
+function advance() {
+  if (game.length && game.log.length >= game.length) return go("score");
+  game.now = game.after; game.after = question();
+  drawPlay(); scrollTo(0, 0);
+}
+addEventListener("keydown", e => {
+  if ($("view-play").hidden || $("viewer").open || e.target.tagName === "INPUT" || !game || !game.now) return;
+  const n = Number(e.key), q = game.now;
+  if (!q.answer && q.options && n >= 1 && n <= q.options.length) answer(q.options[n - 1]);
+});
+
+function drawScore() {
+  const box = $("view-score"), all = game.log.length, right = game.log.filter(q => q.answer.right).length, title = el("h1", T.score), wrong = [...new Set(game.log.filter(q => !q.answer.right).map(q => q.tree))];
+  title.tabIndex = -1;
+  const share = right / all, parts = [title, el("p", right + T.of + all, "total"), el("p", T.scores5[share === 1 ? 4 : share >= .8 ? 3 : share >= .5 ? 2 : share >= .25 ? 1 : 0], "soft")];
+  if (wrong.length) parts.push(button(T.practise + " (" + wrong.length + ")", "solid wide", () => begin(wrong)));
+  parts.push(button(T.again, (wrong.length ? "" : "solid ") + "wide", () => begin()), button(T.change, "wide quiet", () => go("quiz")));
+  const list = el("div", null, "review");
+  list.append(...game.log.map(q => {
+    const b = button(null, null, () => { opened = q.tree.key; cameFrom = "score"; go("tree"); }), img = el("img"), text = el("span");
+    img.alt = ""; load(img, q.photo, "small");
+    text.append(el("b", label(q.tree)));
+    if (!q.answer.right) text.append(el("small", q.answer.pick ? "✗ " + label(q.answer.pick) : q.answer.typed ? "✗ " + q.answer.typed : q.answer.late ? T.late.split(".")[0] : T.dontknow));
+    b.append(img, text, el("i", q.answer.right ? "✓" : "✗", q.answer.right ? "" : "x"));
+    return b;
+  }));
+  parts.push(list);
+  box.replaceChildren(...parts);
+}
 
 // ---- Large photo ----
 let gallery = [], index = 0;
@@ -2296,20 +2641,23 @@ $("vclose").onclick = () => $("viewer").close();
 $("viewer").onclose = () => { $("vimg").turn = null; $("vimg").removeAttribute("src"); };
 
 // ---- Moving between the pages ----
-const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "settings"], places = {};
+const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "quiz", "play", "score", "settings"], places = {};
 let shown = "";
 function go(name) { if (location.hash === "#" + name) route(); else location.hash = name; }
 function route() {
   let name = location.hash.slice(1);
   if (!VIEWS.includes(name) || (name === "result" && !current) || (name === "compare" && !duel) || (name === "tree" && !opened)) name = "home";
+  if ((name === "play" && !(game && game.now)) || (name === "score" && !(game && game.log.length))) name = "quiz";
   if ($("viewer").open) $("viewer").close();
   if (shown) places[shown] = scrollY;
   const same = name === shown;
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
   if (name !== "guide") picking = null;
-  const tab = name === "result" || name === "compare" ? (current && !current.opened ? "home" : current ? "library" : "guide") : name === "tree" ? "guide" : name;
+  document.body.classList.toggle("playing", name === "play");
+  clearTimeout(clock);
+  const tab = name === "result" || name === "compare" ? (current && !current.opened ? "home" : current ? "library" : "guide") : name === "tree" ? (cameFrom === "guide" ? "guide" : "quiz") : name === "play" || name === "score" ? "quiz" : name;
   document.querySelectorAll(".tabs a").forEach(a => a.hash === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, settings: drawNumbers })[name]();
+  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
   if (!same) {
     scrollTo(0, 0);
     // Back to a list: to where it was left.
@@ -2340,12 +2688,13 @@ async function drawNumbers() {
   try { finds = await store.list(); } catch {}
   $("saved").textContent = finds.length;
   $("wipe").hidden = !finds.length;
-  const sure = finds.filter(f => f.chosen), box = $("accuracy"), top = list => list && list[0] && list[0].name;
+  await loadGuide();
+  const sure = finds.filter(f => f.chosen), box = $("accuracy"), top = list => list && list[0] && canon(list[0]);
   $("accuracytext").textContent = sure.length ? T.accuracy2 : T.accuracy0;
   $("copybox").hidden = !sure.length;
   box.replaceChildren();
   if (sure.length) for (const [name, pick] of [[T.together, r => top(r.trees)], ["Pl@ntNet", r => top(r.plantnet_top)], ["FlorID", r => top(r.florid_top)]])
-    box.append(el("dt", name), el("dd", T.outof(sure.filter(f => pick(f.result) === f.chosen).length, sure.length)));
+    box.append(el("dt", name), el("dd", T.outof(sure.filter(f => pick(f.result) === canon(chosenTree(f))).length, sure.length)));
 }
 $("copy").onclick = async () => {
   const brief = list => (list || []).map(x => [x.name, x.score]);
@@ -2453,22 +2802,22 @@ GUIDE = read_guide(r"""# The field guide: one tree per line, fields separated by
 # poison: 0 no warning, 1 some parts are poisonous or irritating, 2 very poisonous
 abies alba|Silver fir|Abete bianco|30-50|N|0|Flat needles in two rows, two white stripes below|Aghi piatti in due file, con due strisce bianche sotto|Smooth and silvery grey, cracked with age|Liscia e grigio argento, screpolata con l'età|Upright cones that fall apart on the tree|Pigne erette che si sfaldano sull'albero|Norway spruce has sharp needles and hanging cones|L'abete rosso ha aghi pungenti e pigne pendenti|picea abies
 picea abies|Norway spruce|Abete rosso|30-50|N|0|Sharp four-sided needles all around the twig|Aghi pungenti a quattro lati, tutt'intorno al rametto|Reddish brown, in thin scales|Bruno-rossastra, a scaglie sottili|Hanging cones, 10–15 cm, that fall whole|Pigne pendenti di 10–15 cm, che cadono intere|Silver fir has flat blunt needles and upright cones|L'abete bianco ha aghi piatti e smussati e pigne erette|abies alba
-larix decidua|European larch|Larice comune|25-45|N|0|Soft needles in tufts, golden in autumn, then they fall|Aghi morbidi a ciuffi, dorati in autunno, poi cadono|Thick, reddish, deeply cracked|Spessa, rossastra, molto fessurata|Small egg-shaped cones, 2–4 cm|Piccole pigne ovali di 2–4 cm|The only native conifer that is bare in winter|L'unica conifera autoctona spoglia in inverno|
+larix decidua|European larch|Larice comune|25-45|N|0|Soft needles in tufts, golden in autumn, then they fall|Aghi morbidi a ciuffi, dorati in autunno, poi cadono|Thick, reddish, deeply cracked|Spessa, rossastra, molto fessurata|Small egg-shaped cones, 2–4 cm|Piccole pigne ovali di 2–4 cm|The only native conifer that is bare in winter|L'unica conifera autoctona spoglia in inverno|larix kaempferi
 pinus sylvestris|Scots pine|Pino silvestre|15-35|N|0|Twisted blue-green needles in pairs, 4–7 cm|Aghi verde-azzurro ritorti, a coppie, 4–7 cm|Orange and flaking on the upper trunk|Arancione e a scaglie nella parte alta del tronco|Small hanging cones, 3–6 cm|Piccole pigne pendenti di 3–6 cm|Black pine has longer dark needles and grey bark|Il pino nero ha aghi più lunghi e scuri e corteccia grigia|pinus nigra
 pinus cembra|Swiss stone pine|Pino cembro|10-25|N|0|Needles in bundles of five, 5–9 cm|Aghi a mazzetti di cinque, 5–9 cm|Grey-brown, smooth, later cracked|Grigio-bruna, liscia, poi fessurata|Violet to brown cones that stay closed, with edible seeds|Pigne da violette a brune che restano chiuse, con semi commestibili|The other native pines have needles in pairs|Gli altri pini autoctoni hanno aghi a coppie|pinus sylvestris
 pinus nigra|Black pine|Pino nero|20-40|P|0|Stiff dark needles in pairs, 8–15 cm|Aghi rigidi e scuri, a coppie, 8–15 cm|Dark grey, in deep plates|Grigio scuro, a placche profonde|Shiny cones, 5–9 cm|Pigne lucide di 5–9 cm|Scots pine has shorter blue-green needles and an orange upper trunk|Il pino silvestre ha aghi più corti verde-azzurro e tronco arancione in alto|pinus sylvestris
 pseudotsuga menziesii|Douglas fir|Douglasia|35-60|P|0|Soft flat needles that smell of citrus when crushed|Aghi morbidi e piatti, che sanno di agrumi se strofinati|Thick and brown, with corky furrows|Spessa e bruna, con solchi sugherosi|Hanging cones with three-pointed tongues sticking out|Pigne pendenti con linguette a tre punte che sporgono|Silver fir has upright cones|L'abete bianco ha pigne erette|abies alba
-taxus baccata|Yew|Tasso|5-20|N|2|Soft dark needles, pale green below without white stripes|Aghi morbidi e scuri, sotto verde chiaro senza strisce bianche|Red-brown, peeling|Bruno-rossa, si sfoglia|Red fleshy cup around one seed|Coppa rossa carnosa attorno a un seme|Almost every part is deadly poisonous|Quasi ogni parte è velenosa e può essere mortale|abies alba
+taxus baccata|Yew|Tasso|5-20|N|2|Soft dark needles, pale green below without white stripes|Aghi morbidi e scuri, sotto verde chiaro senza strisce bianche|Red-brown, peeling|Bruno-rossa, si sfoglia|Red fleshy cup around one seed|Coppa rossa carnosa attorno a un seme|Almost every part is deadly poisonous|Quasi ogni parte è velenosa e può essere mortale|juniperus communis
 cedrus atlantica|Atlas cedar|Cedro dell'Atlante|25-40|P|0|Short stiff needles in tufts, often blue-grey|Aghi corti e rigidi a ciuffi, spesso grigio-azzurri|Grey, cracked into plates|Grigia, fessurata a placche|Upright barrel-shaped cones, 5–8 cm|Pigne erette a botticella, 5–8 cm|Deodar cedar has longer needles and drooping branch tips|Il cedro dell'Himalaya ha aghi più lunghi e punte dei rami pendenti|cedrus deodara
 cedrus deodara|Deodar cedar|Cedro dell'Himalaya|30-50|P|0|Soft needles in tufts, 3–5 cm, on drooping branch tips|Aghi morbidi a ciuffi, 3–5 cm, su rami con la punta pendente|Dark grey, cracked into plates|Grigio scuro, fessurata a placche|Large upright barrel-shaped cones, 7–12 cm|Grandi pigne erette a botticella, 7–12 cm|Atlas cedar has shorter stiffer needles|Il cedro dell'Atlante ha aghi più corti e rigidi|cedrus atlantica
-sequoiadendron giganteum|Giant sequoia|Sequoia gigante|30-55|P|0|Small pointed scales that hug the twig|Piccole squame appuntite, aderenti al rametto|Red, thick, soft and spongy|Rossa, spessa, morbida e spugnosa|Woody egg-shaped cones, 5–8 cm|Pigne legnose ovali, 5–8 cm|Coast redwood has flat needles in two rows|La sequoia sempreverde ha aghi piatti su due file|
+sequoiadendron giganteum|Giant sequoia|Sequoia gigante|30-55|P|0|Small pointed scales that hug the twig|Piccole squame appuntite, aderenti al rametto|Red, thick, soft and spongy|Rossa, spessa, morbida e spugnosa|Woody egg-shaped cones, 5–8 cm|Pigne legnose ovali, 5–8 cm|Coast redwood has flat needles in two rows|La sequoia sempreverde ha aghi piatti su due file|sequoia sempervirens
 ginkgo biloba|Ginkgo|Ginkgo|15-35|P|1|Fan-shaped, bright yellow in autumn|A ventaglio, giallo vivo in autunno|Grey-brown, with corky furrows|Grigio-bruna, con solchi sugherosi|Yellow plum-like seeds that smell bad and irritate the skin|Semi gialli simili a prugne, maleodoranti e irritanti per la pelle|The fan-shaped leaf makes it easy to tell apart|La foglia a ventaglio lo rende inconfondibile|
 acer pseudoplatanus|Sycamore maple|Acero di monte|20-35|N|0|Five lobes with blunt teeth, greyish below|Cinque lobi con denti smussati, grigiastra sotto|Grey, comes off in plates when old|Grigia, da vecchia si stacca a placche|Paired winged seeds at about a right angle|Semi alati a coppie, ad angolo circa retto|Norway maple has finely pointed lobes and milky sap in the leaf stalk|L'acero riccio ha lobi con punte sottili e lattice bianco nel picciolo|acer platanoides
 acer platanoides|Norway maple|Acero riccio|20-30|N|0|Five lobes with fine points, milky sap in the stalk|Cinque lobi con punte sottili, lattice bianco nel picciolo|Grey, finely ridged, doesn't flake|Grigia, a solchi fini, non si stacca|Winged seeds spread almost in a straight line|Semi alati aperti quasi in linea retta|Sycamore maple has blunt teeth and no milky sap|L'acero di monte ha denti smussati e niente lattice|acer pseudoplatanus
 acer campestre|Field maple|Acero campestre|8-20|N|0|Small, 4–10 cm, with rounded lobes|Piccola, 4–10 cm, con lobi arrotondati|Light brown, twigs often corky|Bruno chiaro, rametti spesso sugherosi|Winged seeds in a straight line|Semi alati in linea retta|Its leaves are smaller than those of the other common maples|Ha foglie più piccole degli altri aceri comuni|acer platanoides
 acer opalus|Italian maple|Acero opalo|8-20|N|0|Short, broad, blunt lobes|Lobi corti, larghi e smussati|Grey-pink, flaking in squares|Grigio-rosata, a placche quadrate|Paired winged seeds, fairly close together|Semi alati a coppie, piuttosto ravvicinati|Sycamore maple has deeper lobes|L'acero di monte ha lobi più profondi|acer pseudoplatanus
 acer negundo|Box elder|Acero negundo|10-20|P|0|Made of 3–7 leaflets|Composta da 3–7 foglioline|Grey-brown, slightly furrowed|Grigio-bruna, poco solcata|Hanging clusters of narrow paired winged seeds|Grappoli pendenti di semi alati stretti, a coppie|Ash seeds have a single wing|I semi del frassino hanno una sola ala|fraxinus excelsior
-acer palmatum|Japanese maple|Acero giapponese|4-10|P|0|Small, with 5–9 deep pointed lobes, often red|Piccola, con 5–9 lobi profondi e appuntiti, spesso rossa|Smooth, greenish to grey-brown|Liscia, da verdastra a grigio-bruna|Tiny paired winged seeds|Piccolissimi semi alati a coppie|Garden forms vary a lot in colour and shape|Le varietà da giardino cambiano molto per colore e forma|
+acer palmatum|Japanese maple|Acero giapponese|4-10|P|0|Small, with 5–9 deep pointed lobes, often red|Piccola, con 5–9 lobi profondi e appuntiti, spesso rossa|Smooth, greenish to grey-brown|Liscia, da verdastra a grigio-bruna|Tiny paired winged seeds|Piccolissimi semi alati a coppie|Garden forms vary a lot in colour and shape|Le varietà da giardino cambiano molto per colore e forma|acer rubrum
 fagus sylvatica|European beech|Faggio|25-40|N|0|Oval, wavy edge, silky hairs when young|Ovale, bordo ondulato, peli setosi da giovane|Smooth and silver-grey, even when old|Liscia e grigio argento, anche da vecchio|Three-sided nuts in a bristly husk|Faggiole a tre lati in un guscio setoloso|Hornbeam has toothed leaves and a fluted trunk|Il carpino bianco ha foglie dentate e tronco scanalato|carpinus betulus
 castanea sativa|Sweet chestnut|Castagno|20-35|A|0|Long, 10–25 cm, with sharp teeth|Lunga, 10–25 cm, con denti appuntiti|Brown, long furrows that often spiral|Bruna, lunghi solchi spesso a spirale|Edible chestnuts in a very spiny husk|Castagne commestibili in un riccio molto spinoso|Horse chestnut has hand-shaped leaves and poisonous seeds|L'ippocastano ha foglie a mano e semi velenosi|aesculus hippocastanum
 quercus robur|Pedunculate oak|Farnia|20-40|N|0|Rounded lobes, very short stalk, small ears at the base|Lobi arrotondati, picciolo cortissimo, orecchiette alla base|Grey-brown, deeply furrowed|Grigio-bruna, con solchi profondi|Acorns on long stalks|Ghiande su lunghi peduncoli|Sessile oak has stalked leaves and acorns without a stalk|La rovere ha foglie con picciolo e ghiande senza peduncolo|quercus petraea
@@ -2477,102 +2826,398 @@ quercus pubescens|Downy oak|Roverella|8-20|N|0|Rounded lobes, downy below, dry l
 quercus rubra|Northern red oak|Quercia rossa|20-30|P|0|Large, lobes ending in a bristle, red in autumn|Grande, lobi che finiscono in una setola, rossa in autunno|Smooth and grey, slightly cracked when old|Liscia e grigia, poco fessurata da vecchia|Round acorns in a flat cup|Ghiande tonde in una cupola piatta|The native oaks have rounded lobes without bristles|Le querce autoctone hanno lobi arrotondati senza setole|quercus robur
 carpinus betulus|Hornbeam|Carpino bianco|15-25|N|0|Oval, double-toothed, strong parallel veins|Ovale, doppiamente dentata, nervature parallele marcate|Smooth and grey, the trunk looks muscular|Liscia e grigia, il tronco sembra muscoloso|Hanging clusters, each seed on a three-lobed wing|Grappoli pendenti, ogni seme su un'ala a tre lobi|Beech has leaves without teeth|Il faggio ha foglie senza denti|fagus sylvatica
 ostrya carpinifolia|Hop hornbeam|Carpino nero|10-20|S|0|Oval, finely double-toothed, 5–10 cm|Ovale, finemente e doppiamente dentata, 5–10 cm|Grey-brown and rough, in small scales|Grigio-bruna e ruvida, a piccole scaglie|Pale hanging clusters that look like hops|Grappoli pendenti chiari, simili al luppolo|Hornbeam has smooth bark|Il carpino bianco ha la corteccia liscia|carpinus betulus
-betula pendula|Silver birch|Betulla bianca|15-25|N|0|Triangular to diamond-shaped, double-toothed, 3–7 cm|Da triangolare a romboidale, doppiamente dentata, 3–7 cm|White and peeling, black cracks at the base|Bianca, si sfoglia, con fessure nere alla base|Small hanging catkins that fall apart|Piccoli amenti pendenti che si sfaldano|Downy birch has hairy twigs|La betulla pubescente ha rametti pelosi|
+betula pendula|Silver birch|Betulla bianca|15-25|N|0|Triangular to diamond-shaped, double-toothed, 3–7 cm|Da triangolare a romboidale, doppiamente dentata, 3–7 cm|White and peeling, black cracks at the base|Bianca, si sfoglia, con fessure nere alla base|Small hanging catkins that fall apart|Piccoli amenti pendenti che si sfaldano|Downy birch has hairy twigs|La betulla pubescente ha rametti pelosi|betula pubescens
 alnus glutinosa|Black alder|Ontano nero|15-25|N|0|Round with a notched tip, sticky when young|Tonda con la punta incavata, appiccicosa da giovane|Dark brown, cracked|Bruno scuro, fessurata|Small woody cones that stay on all winter|Piccoli coni legnosi che restano tutto l'inverno|Grey alder has pointed leaves, grey below|L'ontano bianco ha foglie appuntite, grigie sotto|alnus incana
 alnus incana|Grey alder|Ontano bianco|10-20|N|0|Oval and pointed, grey and downy below|Ovale e appuntita, grigia e pelosa sotto|Smooth, light grey|Liscia, grigio chiaro|Small woody cones with hardly any stalk|Piccoli coni legnosi quasi senza peduncolo|Black alder has round leaves with a notched tip|L'ontano nero ha foglie tonde con la punta incavata|alnus glutinosa
-corylus avellana|Hazel|Nocciolo|3-7|N|0|Round, soft and hairy, with a short point|Tonda, morbida e pelosa, con una piccola punta|Brown and shiny, with pale pores|Bruna e lucida, con pori chiari|Hazelnuts in a leafy green cup|Nocciole in un involucro verde sfrangiato|Usually a shrub with many stems|Di solito è un arbusto con molti fusti|
+corylus avellana|Hazel|Nocciolo|3-7|N|0|Round, soft and hairy, with a short point|Tonda, morbida e pelosa, con una piccola punta|Brown and shiny, with pale pores|Bruna e lucida, con pori chiari|Hazelnuts in a leafy green cup|Nocciole in un involucro verde sfrangiato|Usually a shrub with many stems|Di solito è un arbusto con molti fusti|corylus colurna
 fraxinus excelsior|European ash|Frassino maggiore|25-40|N|0|Made of 9–13 toothed leaflets|Composta da 9–13 foglioline dentate|Grey and smooth, later a net of ridges|Grigia e liscia, poi con creste a rete|Hanging bunches of seeds with a single wing|Mazzi pendenti di semi con una sola ala|Its black buds give it away in winter|In inverno si riconosce dalle gemme nere|fraxinus ornus
 fraxinus ornus|Manna ash|Orniello|6-15|S|0|Made of 5–9 leaflets on short stalks|Composta da 5–9 foglioline con un corto picciolo|Smooth and grey|Liscia e grigia|Bunches of narrow seeds with a single wing|Mazzi di semi stretti con una sola ala|White scented flowers in spring; its buds are grey-brown, not black|Fiori bianchi profumati in primavera; gemme grigio-brune, non nere|fraxinus excelsior
 tilia cordata|Small-leaved lime|Tiglio selvatico|15-30|N|0|Heart-shaped, 4–7 cm, tufts of rusty hairs below|A cuore, 4–7 cm, ciuffi di peli color ruggine sotto|Grey, finely furrowed|Grigia, a solchi fini|Small round nuts, almost smooth, hanging from a pale wing|Piccole noci tonde quasi lisce, appese a un'ala chiara|Large-leaved lime has bigger leaves with whitish hairs|Il tiglio nostrano ha foglie più grandi con peli biancastri|tilia platyphyllos
 tilia platyphyllos|Large-leaved lime|Tiglio nostrano|20-35|N|0|Heart-shaped, 7–15 cm, soft and hairy below|A cuore, 7–15 cm, morbida e pelosa sotto|Dark grey, finely furrowed|Grigio scuro, a solchi fini|Small round nuts with strong ribs, hanging from a pale wing|Piccole noci tonde con costole marcate, appese a un'ala chiara|Small-leaved lime has smaller leaves with rusty hairs|Il tiglio selvatico ha foglie più piccole con peli color ruggine|tilia cordata
-ulmus glabra|Wych elm|Olmo montano|20-35|N|0|Rough, uneven at the base, widest near the tip|Ruvida, asimmetrica alla base, più larga verso la punta|Grey-brown, furrowed lengthwise|Grigio-bruna, solcata nel senso della lunghezza|Flat round wing with the seed in the middle|Ala piatta e tonda con il seme al centro|Field elm has smaller leaves|L'olmo campestre ha foglie più piccole|
-populus nigra|Black poplar|Pioppo nero|20-30|N|0|Triangular to diamond-shaped, with a long tip|Da triangolare a romboidale, con punta lunga|Dark grey, deeply furrowed|Grigio scuro, con solchi profondi|Capsules with white cottony seeds|Capsule con semi cotonosi bianchi|The tall narrow Lombardy poplar is a form of it|Il pioppo cipressino, alto e stretto, è una sua forma|
+ulmus glabra|Wych elm|Olmo montano|20-35|N|0|Rough, uneven at the base, widest near the tip|Ruvida, asimmetrica alla base, più larga verso la punta|Grey-brown, furrowed lengthwise|Grigio-bruna, solcata nel senso della lunghezza|Flat round wing with the seed in the middle|Ala piatta e tonda con il seme al centro|Field elm has smaller leaves|L'olmo campestre ha foglie più piccole|ulmus minor
+populus nigra|Black poplar|Pioppo nero|20-30|N|0|Triangular to diamond-shaped, with a long tip|Da triangolare a romboidale, con punta lunga|Dark grey, deeply furrowed|Grigio scuro, con solchi profondi|Capsules with white cottony seeds|Capsule con semi cotonosi bianchi|The tall narrow Lombardy poplar is a form of it|Il pioppo cipressino, alto e stretto, è una sua forma|populus canadensis
 populus tremula|Aspen|Pioppo tremulo|10-25|N|0|Round, on a flat stalk, trembles in the lightest wind|Tonda, con picciolo piatto, trema al minimo vento|Smooth, greenish grey, with diamond marks|Liscia, grigio-verdastra, con segni a rombo|Hanging catkins with cottony seeds|Amenti pendenti con semi cotonosi|White poplar has leaves that are white below|Il pioppo bianco ha foglie bianche sotto|populus alba
 populus alba|White poplar|Pioppo bianco|15-30||0|Lobed or toothed, thick white felt below|Lobata o dentata, con feltro bianco sotto|Whitish with dark diamond marks|Biancastra con segni scuri a rombo|Hanging catkins with cottony seeds|Amenti pendenti con semi cotonosi|Aspen leaves are green on both sides|Le foglie del pioppo tremulo sono verdi su entrambi i lati|populus tremula
-salix alba|White willow|Salice bianco|10-25|N|0|Narrow and pointed, silvery and silky below|Stretta e appuntita, argentata e setosa sotto|Grey, with a net of deep furrows|Grigia, con una rete di solchi profondi|Catkins with cottony seeds|Amenti con semi cotonosi|Garden weeping willows are usually hybrids of it|I salici piangenti dei giardini sono di solito suoi ibridi|
+salix alba|White willow|Salice bianco|10-25|N|0|Narrow and pointed, silvery and silky below|Stretta e appuntita, argentata e setosa sotto|Grey, with a net of deep furrows|Grigia, con una rete di solchi profondi|Catkins with cottony seeds|Amenti con semi cotonosi|Garden weeping willows are usually hybrids of it|I salici piangenti dei giardini sono di solito suoi ibridi|salix fragilis
 salix caprea|Goat willow|Salicone|3-10|N|0|Broad and oval, wrinkled, grey felt below|Larga e ovale, rugosa, con feltro grigio sotto|Grey, with diamond-shaped cracks|Grigia, con fessure a rombo|Soft silver catkins in early spring, then cottony seeds|Amenti argentati a inizio primavera, poi semi cotonosi|Most other willows have narrower leaves|Quasi tutti gli altri salici hanno foglie più strette|salix alba
 platanus hispanica|London plane|Platano comune|20-35|P|0|3–5 lobes; the stalk covers the bud|3–5 lobi; il picciolo copre la gemma|Flakes off in cream, green and grey patches|Si stacca a chiazze crema, verdi e grigie|Bristly balls, usually two per stalk|Palline ispide, di solito due per peduncolo|Maple leaves grow in opposite pairs, plane leaves one by one|Le foglie degli aceri sono a coppie opposte, quelle dei platani singole|platanus orientalis
 platanus occidentalis|American sycamore|Platano americano|25-40|P|0|Very broad, with shallow lobes|Molto larga, con lobi poco profondi|Flakes off, leaving the upper trunk white|Si sfoglia e lascia bianca la parte alta del tronco|Bristly balls, usually one per stalk|Palline ispide, di solito una per peduncolo|Rare in Europe, where the similar London plane is common|Raro in Europa, dove è comune il simile platano comune|platanus hispanica
 platanus orientalis|Oriental plane|Platano orientale|20-30|P|0|5–7 deep narrow lobes|5–7 lobi stretti e profondi|Flakes off in brown and pale patches|Si stacca a chiazze brune e chiare|Bristly balls, 3–6 per stalk|Palline ispide, 3–6 per peduncolo|London plane has shallower lobes and fewer balls|Il platano comune ha lobi meno profondi e meno palline|platanus hispanica
 liriodendron tulipifera|Tulip tree|Albero dei tulipani|25-40|P|0|Four lobes, the tip looks cut off|Quattro lobi, la punta sembra tagliata|Grey-brown, with regular ridges|Grigio-bruna, a creste regolari|Upright cones of winged seeds|Coni eretti di semi alati|Yellow-green flowers like tulips in early summer|A inizio estate ha fiori giallo-verdi simili a tulipani|
 liquidambar styraciflua|Sweetgum|Storace americano|15-30|P|0|Star with 5–7 points, scented when crushed|A stella con 5–7 punte, profumata se strofinata|Grey-brown and furrowed, twigs often with corky wings|Grigio-bruna e solcata, rametti spesso con ali sugherose|Hanging spiky woody balls|Palline legnose e spinose, pendenti|Maple leaves grow in opposite pairs, these one by one|Le foglie degli aceri sono a coppie opposte, queste singole|acer palmatum
-aesculus hippocastanum|Horse chestnut|Ippocastano|15-30|P|1|Hand-shaped, with 5–7 leaflets|A mano, con 5–7 foglioline|Grey-brown, flaking in plates|Grigio-bruna, a placche che si staccano|Shiny brown seeds in a green husk with few spines|Semi bruni lucidi in un guscio verde con poche spine|The seeds look like chestnuts but are poisonous|I semi sembrano castagne ma sono velenosi|castanea sativa
-juglans regia|Walnut|Noce|15-25|A|0|Made of 5–9 leaflets with smooth edges, scented|Composta da 5–9 foglioline con bordo liscio, profumata|Smooth and silver-grey, cracked when old|Liscia e grigio argento, fessurata da vecchia|Walnuts in a green husk|Noci in un mallo verde|Ash has toothed leaflets and winged seeds|Il frassino ha foglioline dentate e semi alati|fraxinus excelsior
-robinia pseudoacacia|Black locust|Robinia|15-25|I|1|Made of 9–19 oval leaflets, thorns at the base|Composta da 9–19 foglioline ovali, spine alla base|Thick, with deep criss-cross furrows|Spessa, con solchi profondi incrociati|Flat brown pods|Baccelli piatti e bruni|Bark, leaves and seeds are poisonous|Corteccia, foglie e semi sono velenosi|
-ailanthus altissima|Tree of heaven|Ailanto|15-25|I|1|Very long, 40–90 cm, many leaflets, smells unpleasant|Molto lunga, 40–90 cm, molte foglioline, odore sgradevole|Smooth and grey, with pale streaks|Liscia e grigia, con striature chiare|Large bunches of twisted winged seeds|Grandi mazzi di semi con ali ritorte|The sap can irritate the skin|La linfa può irritare la pelle|juglans regia
+aesculus hippocastanum|Horse chestnut|Ippocastano|15-30|P|1|Hand-shaped, with 5–7 leaflets|A mano, con 5–7 foglioline|Grey-brown, flaking in plates|Grigio-bruna, a placche che si staccano|Shiny brown seeds in a green husk with few spines|Semi bruni lucidi in un guscio verde con poche spine|The seeds look like chestnuts but are poisonous|I semi sembrano castagne ma sono velenosi|aesculus carnea
+juglans regia|Walnut|Noce|15-25|A|0|Made of 5–9 leaflets with smooth edges, scented|Composta da 5–9 foglioline con bordo liscio, profumata|Smooth and silver-grey, cracked when old|Liscia e grigio argento, fessurata da vecchia|Walnuts in a green husk|Noci in un mallo verde|Ash has toothed leaflets and winged seeds|Il frassino ha foglioline dentate e semi alati|juglans nigra
+robinia pseudoacacia|Black locust|Robinia|15-25|I|1|Made of 9–19 oval leaflets, thorns at the base|Composta da 9–19 foglioline ovali, spine alla base|Thick, with deep criss-cross furrows|Spessa, con solchi profondi incrociati|Flat brown pods|Baccelli piatti e bruni|Bark, leaves and seeds are poisonous|Corteccia, foglie e semi sono velenosi|styphnolobium japonicum
+ailanthus altissima|Tree of heaven|Ailanto|15-25|I|1|Very long, 40–90 cm, many leaflets, smells unpleasant|Molto lunga, 40–90 cm, molte foglioline, odore sgradevole|Smooth and grey, with pale streaks|Liscia e grigia, con striature chiare|Large bunches of twisted winged seeds|Grandi mazzi di semi con ali ritorte|The sap can irritate the skin|La linfa può irritare la pelle|rhus typhina
 prunus avium|Wild cherry|Ciliegio selvatico|15-25|N|0|Oval and toothed, two red glands on the stalk|Ovale e dentata, due ghiandole rosse sul picciolo|Red-brown and shiny, with horizontal bands|Bruno-rossa e lucida, con bande orizzontali|Small dark red cherries|Piccole ciliegie rosso scuro|Bird cherry has flowers and fruits in long clusters|Il pado ha fiori e frutti in lunghi grappoli|prunus padus
-prunus padus|Bird cherry|Pado|6-15|N|1|Oval, finely toothed, matt green|Ovale, finemente dentata, verde opaco|Dark grey and smooth, smells bitter|Grigio scuro e liscia, odore amaro|Small black cherries in long clusters|Piccole ciliegie nere in lunghi grappoli|Wild cherry has fruits in small bunches|Il ciliegio selvatico ha frutti in piccoli mazzi|prunus avium
-sorbus aucuparia|Rowan|Sorbo degli uccellatori|5-15|N|1|Made of 9–17 toothed leaflets|Composta da 9–17 foglioline dentate|Smooth, shiny grey|Liscia, grigio lucido|Clusters of orange-red berries, not to be eaten raw|Grappoli di bacche rosso-arancio, da non mangiare crude|Ash has winged seeds instead of berries|Il frassino ha semi alati invece di bacche|fraxinus excelsior
-sorbus aria|Whitebeam|Sorbo montano|5-15|N|0|Oval, thick white felt below|Ovale, con feltro bianco sotto|Smooth and grey|Liscia e grigia|Clusters of red berries|Grappoli di bacche rosse|From afar the crown looks silvery in the wind|Da lontano la chioma sembra argentata quando c'è vento|
-ilex aquifolium|Holly|Agrifoglio|3-10|N|1|Evergreen, thick and shiny, with spines|Sempreverde, spessa e lucida, con spine|Smooth and grey|Liscia e grigia|Red berries in winter, poisonous|Bacche rosse in inverno, velenose|High up on old plants the leaves can have no spines|In alto, sulle piante vecchie, le foglie possono essere senza spine|
+prunus padus|Bird cherry|Pado|6-15|N|1|Oval, finely toothed, matt green|Ovale, finemente dentata, verde opaco|Dark grey and smooth, smells bitter|Grigio scuro e liscia, odore amaro|Small black cherries in long clusters|Piccole ciliegie nere in lunghi grappoli|Wild cherry has fruits in small bunches|Il ciliegio selvatico ha frutti in piccoli mazzi|prunus serotina
+sorbus aucuparia|Rowan|Sorbo degli uccellatori|5-15|N|1|Made of 9–17 toothed leaflets|Composta da 9–17 foglioline dentate|Smooth, shiny grey|Liscia, grigio lucido|Clusters of orange-red berries, not to be eaten raw|Grappoli di bacche rosso-arancio, da non mangiare crude|Ash has winged seeds instead of berries|Il frassino ha semi alati invece di bacche|sorbus domestica
+sorbus aria|Whitebeam|Sorbo montano|5-15|N|0|Oval, thick white felt below|Ovale, con feltro bianco sotto|Smooth and grey|Liscia e grigia|Clusters of red berries|Grappoli di bacche rosse|From afar the crown looks silvery in the wind|Da lontano la chioma sembra argentata quando c'è vento|sorbus intermedia
+ilex aquifolium|Holly|Agrifoglio|3-10|N|1|Evergreen, thick and shiny, with spines|Sempreverde, spessa e lucida, con spine|Smooth and grey|Liscia e grigia|Red berries in winter, poisonous|Bacche rosse in inverno, velenose|High up on old plants the leaves can have no spines|In alto, sulle piante vecchie, le foglie possono essere senza spine|quercus ilex
 celtis australis|Nettle tree|Bagolaro|15-25|S|0|Rough, with a long point and an uneven base|Ruvida, con punta lunga e base asimmetrica|Smooth and grey, like an elephant's leg|Liscia e grigia, come la zampa di un elefante|Small dark berries on long stalks|Piccole bacche scure su lunghi peduncoli|Elms have winged fruits instead of berries|Gli olmi hanno frutti alati invece di bacche|ulmus glabra
-trachycarpus fortunei|Windmill palm|Palma di Fortune|4-12|I|0|Large fans on long stalks|Grandi ventagli su lunghi piccioli|Trunk wrapped in brown fibres|Tronco avvolto da fibre brune|Bunches of small blue-black fruits|Grappoli di piccoli frutti nero-bluastri|Known as the Ticino palm, but it comes from Asia|Detta palma ticinese, ma viene dall'Asia|
-paulownia tomentosa|Empress tree|Paulonia|10-20|P|0|Very large, heart-shaped and downy|Molto grande, a cuore e vellutata|Grey-brown, slightly cracked|Grigio-bruna, poco fessurata|Woody capsules full of tiny winged seeds|Capsule legnose piene di minuscoli semi alati|Catalpa has long thin pods|La catalpa ha baccelli lunghi e sottili|
-magnolia grandiflora|Southern magnolia|Magnolia sempreverde|8-20|P|0|Evergreen, large, thick and shiny, often rusty below|Sempreverde, grande, spessa e lucida, spesso color ruggine sotto|Smooth and grey|Liscia e grigia|Cone-like fruits with red seeds|Frutti simili a pigne con semi rossi|Most other garden magnolias are bare in winter|Quasi tutte le altre magnolie da giardino sono spoglie in inverno|
-laburnum anagyroides|Golden chain|Maggiociondolo|4-7|S|2|Made of three leaflets|Composta da tre foglioline|Smooth and greenish|Liscia e verdastra|Flat, silky pods|Baccelli piatti e setosi|Every part is very poisonous, above all the seeds|Ogni parte è molto velenosa, soprattutto i semi|
-cercis siliquastrum|Judas tree|Albero di Giuda|5-10|P|0|Round to heart-shaped, with a smooth edge|Da tonda a forma di cuore, con bordo liscio|Dark, cracked with age|Scura, fessurata con l'età|Flat reddish-brown pods|Baccelli piatti bruno-rossastri|Pink flowers grow straight from the branches and trunk|I fiori rosa nascono direttamente dai rami e dal tronco|
+trachycarpus fortunei|Windmill palm|Palma di Fortune|4-12|I|0|Large fans on long stalks|Grandi ventagli su lunghi piccioli|Trunk wrapped in brown fibres|Tronco avvolto da fibre brune|Bunches of small blue-black fruits|Grappoli di piccoli frutti nero-bluastri|Known as the Ticino palm, but it comes from Asia|Detta palma ticinese, ma viene dall'Asia|chamaerops humilis
+paulownia tomentosa|Empress tree|Paulonia|10-20|I|0|Very large, heart-shaped and downy|Molto grande, a cuore e vellutata|Grey-brown, slightly cracked|Grigio-bruna, poco fessurata|Woody capsules full of tiny winged seeds|Capsule legnose piene di minuscoli semi alati|Catalpa has long thin pods|La catalpa ha baccelli lunghi e sottili|catalpa bignonioides
+magnolia grandiflora|Southern magnolia|Magnolia sempreverde|8-20|P|0|Evergreen, large, thick and shiny, often rusty below|Sempreverde, grande, spessa e lucida, spesso color ruggine sotto|Smooth and grey|Liscia e grigia|Cone-like fruits with red seeds|Frutti simili a pigne con semi rossi|Most other garden magnolias are bare in winter|Quasi tutte le altre magnolie da giardino sono spoglie in inverno|prunus laurocerasus
+laburnum anagyroides|Golden chain|Maggiociondolo|4-7|S|2|Made of three leaflets|Composta da tre foglioline|Smooth and greenish|Liscia e verdastra|Flat, silky pods|Baccelli piatti e setosi|Every part is very poisonous, above all the seeds|Ogni parte è molto velenosa, soprattutto i semi|laburnum alpinum
+cercis siliquastrum|Judas tree|Albero di Giuda|5-10|P|0|Round to heart-shaped, with a smooth edge|Da tonda a forma di cuore, con bordo liscio|Dark, cracked with age|Scura, fessurata con l'età|Flat reddish-brown pods|Baccelli piatti bruno-rossastri|Pink flowers grow straight from the branches and trunk|I fiori rosa nascono direttamente dai rami e dal tronco|cercidiphyllum japonicum
+# The first 60 above are the most common ones. The quiz can be limited to them.
+pinus mugo|Mountain pine|Pino mugo|1-6|N|0|Dark needles in pairs, 3–7 cm|Aghi scuri a coppie, 3–7 cm|Grey-brown, in small scales|Grigio-bruna, a piccole scaglie|Small shiny cones, 2–5 cm|Piccole pigne lucide di 2–5 cm|Mostly a low shrub near the tree line|Di solito è un arbusto basso vicino al limite del bosco|pinus sylvestris
+pinus strobus|Weymouth pine|Pino strobo|20-40|P|0|Thin soft needles in bundles of five, 5–12 cm|Aghi sottili e morbidi a mazzetti di cinque, 5–12 cm|Smooth when young, later dark and furrowed|Liscia da giovane, poi scura e solcata|Long slender cones, 8–20 cm|Pigne lunghe e sottili, 8–20 cm|Swiss stone pine has round closed cones|Il pino cembro ha pigne tonde e chiuse|pinus wallichiana
+pinus wallichiana|Himalayan pine|Pino dell'Himalaya|15-35|P|0|Drooping needles in bundles of five, 12–20 cm|Aghi pendenti a mazzetti di cinque, 12–20 cm|Grey, cracked into small plates|Grigia, fessurata a piccole placche|Very long hanging cones, 15–30 cm|Pigne pendenti molto lunghe, 15–30 cm|Weymouth pine has shorter needles and cones|Il pino strobo ha aghi e pigne più corti|pinus strobus
+pinus pinea|Stone pine|Pino domestico|12-25|P|0|Needles in pairs, 10–20 cm|Aghi a coppie, 10–20 cm|Red-brown, in large long plates|Bruno-rossa, a grandi placche allungate|Big round cones with edible pine nuts|Grandi pigne tonde con i pinoli|Easy to spot by its umbrella-shaped crown|Si riconosce dalla chioma a ombrello|pinus halepensis
+pinus halepensis|Aleppo pine|Pino d'Aleppo|10-20|P|0|Thin light green needles in pairs, 6–12 cm|Aghi sottili verde chiaro a coppie, 6–12 cm|Silver-grey, later reddish and cracked|Grigio argento, poi rossastra e fessurata|Cones on short curved stalks|Pigne su corti peduncoli ricurvi|Stone pine has thicker needles and round cones|Il pino domestico ha aghi più robusti e pigne tonde|pinus pinea
+abies nordmanniana|Nordmann fir|Abete del Caucaso|25-50|P|0|Dense, soft, shiny needles that point forward|Aghi fitti, morbidi e lucidi, rivolti in avanti|Smooth and grey, cracked with age|Liscia e grigia, fessurata con l'età|Large upright cones, 12–18 cm|Grandi pigne erette di 12–18 cm|The usual Christmas tree that keeps its needles|È l'albero di Natale che non perde gli aghi|abies alba
+abies grandis|Grand fir|Abete di Vancouver|30-60|P|0|Long flat needles in two very flat rows, smell of orange|Aghi lunghi e piatti in due file molto piane, profumo d'arancia|Smooth and grey-brown with resin blisters|Liscia e grigio-bruna, con bolle di resina|Upright cones, 5–10 cm|Pigne erette di 5–10 cm|Silver fir has shorter needles without the orange scent|L'abete bianco ha aghi più corti e senza profumo d'arancia|abies alba
+abies concolor|White fir|Abete del Colorado|20-40|P|0|Long blue-grey needles, the same colour on both sides|Aghi lunghi grigio-azzurri, dello stesso colore sui due lati|Grey, smooth, later thick and cracked|Grigia e liscia, poi spessa e fessurata|Upright cones, 7–12 cm|Pigne erette di 7–12 cm|Blue spruce has sharp needles|L'abete blu ha aghi pungenti|picea pungens
+abies koreana|Korean fir|Abete coreano|5-12|P|0|Short needles, bright white below|Aghi corti, bianchissimi sotto|Smooth and grey|Liscia e grigia|Violet-blue upright cones, even on small trees|Pigne erette blu-viola, anche su piante piccole|Its many violet cones give it away|Si riconosce dalle numerose pigne viola|abies alba
+picea pungens|Blue spruce|Abete blu|15-30|P|0|Stiff, very sharp blue-grey needles all around the twig|Aghi rigidi e molto pungenti, grigio-azzurri, intorno al rametto|Grey-brown and scaly|Grigio-bruna, a scaglie|Hanging pale brown cones, 6–10 cm|Pigne pendenti bruno chiaro, 6–10 cm|White fir has soft flat needles|L'abete del Colorado ha aghi morbidi e piatti|abies concolor
+picea omorika|Serbian spruce|Abete di Serbia|15-30|P|0|Flat needles with two white stripes below|Aghi piatti con due strisce bianche sotto|Brown, in thin scales|Bruna, a scaglie sottili|Small violet-brown cones, 3–6 cm|Piccole pigne bruno-viola, 3–6 cm|Very narrow crown, like a column|Chioma molto stretta, a colonna|picea abies
+larix kaempferi|Japanese larch|Larice giapponese|20-35|P|0|Blue-green soft needles in tufts, fall in autumn|Aghi morbidi verde-azzurri a ciuffi, cadono in autunno|Red-brown and scaly|Bruno-rossa, a scaglie|Cones with scales that curl outwards like a rose|Pigne con squame arricciate all'infuori, come una rosa|European larch has straight cone scales|Il larice comune ha squame dritte|larix decidua
+tsuga canadensis|Eastern hemlock|Tsuga del Canada|15-30|P|0|Very short flat needles in two rows|Aghi piatti cortissimi in due file|Brown and furrowed|Bruna e solcata|Tiny hanging cones, 1–2 cm|Minuscole pigne pendenti, 1–2 cm|The top of the tree droops|La cima dell'albero è piegata verso il basso|picea abies
+cedrus libani|Cedar of Lebanon|Cedro del Libano|20-40|P|0|Short dark green needles in tufts|Aghi corti verde scuro a ciuffi|Dark grey, finely cracked|Grigio scuro, finemente fessurata|Upright barrel-shaped cones, 8–12 cm|Pigne erette a botticella, 8–12 cm|Old trees have wide, flat layers of branches|Le piante vecchie hanno rami larghi a piani orizzontali|cedrus atlantica
+sequoia sempervirens|Coast redwood|Sequoia sempreverde|30-50|P|0|Flat needles in two rows, white stripes below|Aghi piatti in due file, strisce bianche sotto|Red-brown, thick and fibrous|Bruno-rossa, spessa e fibrosa|Small round woody cones, 2–3 cm|Piccole pigne legnose tonde, 2–3 cm|Giant sequoia has pointed scales instead of flat needles|La sequoia gigante ha squame appuntite invece di aghi piatti|sequoiadendron giganteum
+metasequoia glyptostroboides|Dawn redwood|Metasequoia|20-35|P|0|Soft flat needles in opposite pairs, rust red in autumn, then they fall|Aghi morbidi e piatti a coppie opposte, rossicci in autunno, poi cadono|Red-brown and stringy, deep hollows under the branches|Bruno-rossa e sfibrata, con incavi sotto i rami|Small round cones on long stalks|Piccole pigne tonde su lunghi peduncoli|Swamp cypress has needles that alternate|Il cipresso calvo ha aghi alternati|taxodium distichum
+taxodium distichum|Swamp cypress|Cipresso calvo|20-35|P|0|Soft pale green needles that alternate, rust red in autumn, then they fall|Aghi morbidi verde chiaro alternati, rossicci in autunno, poi cadono|Red-brown and fibrous|Bruno-rossa e fibrosa|Round cones, 2–3 cm|Pigne tonde di 2–3 cm|Near water it grows knees of wood out of the ground|Vicino all'acqua forma «ginocchia» di legno che escono dal suolo|metasequoia glyptostroboides
+cryptomeria japonica|Japanese cedar|Criptomeria|20-35|P|0|Curved awl-shaped needles in spirals|Aghi a lesina ricurvi, disposti a spirale|Red-brown, peels in long strips|Bruno-rossa, si stacca in lunghe strisce|Round spiny cones, 2–3 cm|Pigne tonde e spinose, 2–3 cm|Giant sequoia has shorter needles that hug the twig|La sequoia gigante ha squame più corte e aderenti|sequoiadendron giganteum
+cunninghamia lanceolata|China fir|Cunninghamia|12-25|P|0|Long, wide, sharp needles, 3–7 cm|Aghi lunghi, larghi e pungenti, 3–7 cm|Brown, peels in strips|Bruna, si stacca in strisce|Round cones with pointed scales, 3–4 cm|Pigne tonde con squame appuntite, 3–4 cm|Dead brown twigs often stay in the crown|I rami secchi e bruni restano spesso nella chioma|araucaria araucana
+cupressus sempervirens|Italian cypress|Cipresso comune|15-30|P|0|Tiny dark green scales that hug the twig|Minuscole squame verde scuro aderenti al rametto|Grey-brown, with long shallow furrows|Grigio-bruna, con lunghi solchi poco profondi|Round woody cones, 2–4 cm|Pigne legnose tonde, 2–4 cm|Often a tall narrow column|Spesso è una colonna alta e stretta|cupressus arizonica
+cupressus arizonica|Arizona cypress|Cipresso dell'Arizona|10-20|P|0|Blue-grey scales with a strong scent|Squame grigio-azzurre molto profumate|Reddish, smooth, peels in flakes|Rossastra e liscia, si sfoglia|Round woody cones, 2–3 cm|Pigne legnose tonde, 2–3 cm|Italian cypress is dark green|Il cipresso comune è verde scuro|cupressus sempervirens
+chamaecyparis lawsoniana|Lawson cypress|Cipresso di Lawson|15-30|P|1|Flat sprays of tiny scales, smell of parsley|Rametti piatti di piccole squame, odore di prezzemolo|Red-brown and fibrous|Bruno-rossa e fibrosa|Round cones the size of a pea|Pigne tonde grandi come un pisello|The top shoot droops; thujas have an upright one|La cima è pendente; nelle tuie è dritta|thuja plicata
+cupressus leylandii|Leyland cypress|Cipresso di Leyland|15-30|P|0|Flat to rounded sprays of green scales|Rametti di squame verdi, un po' appiattiti|Red-brown, shallow furrows|Bruno-rossa, poco solcata|Round cones, 1.5–2 cm, rarely formed|Pigne tonde di 1,5–2 cm, rare|Very common as a fast-growing hedge|Molto comune come siepe a crescita rapida|chamaecyparis lawsoniana
+thuja plicata|Western red cedar|Tuia gigante|20-40|P|1|Flat glossy sprays of scales, smell of fruit|Rametti piatti e lucidi di squame, profumo fruttato|Red-brown, peels in strips|Bruno-rossa, si stacca in strisce|Small oval upright cones, 1–2 cm|Piccole pigne ovali erette, 1–2 cm|Eastern white cedar is duller and smaller|La tuia occidentale è più opaca e più piccola|thuja occidentalis
+thuja occidentalis|Eastern white cedar|Tuia occidentale|5-20|P|1|Flat dull green sprays with a small gland on each scale|Rametti piatti verde opaco, con una ghiandola su ogni squama|Red-brown and fibrous|Bruno-rossa e fibrosa|Small oval cones, about 1 cm|Piccole pigne ovali di circa 1 cm|The classic thuja hedge|È la classica siepe di tuia|thuja plicata
+platycladus orientalis|Oriental thuja|Tuia orientale|5-15|P|1|Flat sprays held upright, green on both sides|Rametti piatti tenuti in verticale, verdi sui due lati|Red-brown, peels in thin strips|Bruno-rossa, si stacca in strisce sottili|Blue-green cones with small hooks|Pigne verde-azzurre con piccoli uncini|Its sprays stand like the pages of a book|I rametti stanno dritti come le pagine di un libro|thuja occidentalis
+calocedrus decurrens|Incense cedar|Libocedro|20-35|P|0|Flat sprays of long green scales|Rametti piatti di squame verdi allungate|Red-brown, thick and furrowed|Bruno-rossa, spessa e solcata|Narrow cones that open like a beak|Pigne strette che si aprono come un becco|Usually a dense, narrow column|Di solito è una colonna fitta e stretta|thuja plicata
+juniperus communis|Common juniper|Ginepro comune|1-8|N|0|Sharp needles in threes, one white stripe above|Aghi pungenti a gruppi di tre, una striscia bianca sopra|Red-brown, peels in strips|Bruno-rossa, si stacca in strisce|Blue-black berries, used as a spice|Bacche nero-bluastre, usate come spezia|Can be a flat shrub or a narrow column|Può essere un arbusto basso o una colonna stretta|taxus baccata
+araucaria araucana|Monkey puzzle|Araucaria del Cile|15-30|P|0|Hard, triangular, sharp leaves like scales|Foglie dure, triangolari e pungenti, come squame|Grey, wrinkled like an elephant's skin|Grigia e rugosa, come pelle d'elefante|Round cones as big as a head|Pigne tonde grandi come una testa|Nothing else here looks like it|Qui nient'altro le somiglia|cunninghamia lanceolata
+sciadopitys verticillata|Umbrella pine|Pino a ombrello giapponese|5-15|P|0|Long thick needles in whorls, like umbrella ribs|Aghi lunghi e spessi a raggiera, come stecche d'ombrello|Red-brown, peels in strips|Bruno-rossa, si stacca in strisce|Oval cones, 6–10 cm|Pigne ovali di 6–10 cm|Slow-growing garden tree|Albero da giardino a crescita lenta|
+acer monspessulanum|Montpellier maple|Acero minore|4-10|P|0|Small, leathery, three rounded lobes|Piccola, coriacea, tre lobi arrotondati|Grey-brown, finely cracked|Grigio-bruna, finemente fessurata|Winged seeds almost parallel, often red|Semi alati quasi paralleli, spesso rossi|Field maple has five lobes|L'acero campestre ha cinque lobi|acer campestre
+acer tataricum|Tatarian maple|Acero tatarico|4-9|P|0|Oval and toothed, often without lobes|Ovale e dentata, spesso senza lobi|Smooth and brown with pale stripes|Liscia e bruna con strisce chiare|Red winged seeds, almost parallel|Semi alati rossi, quasi paralleli|Bright red in autumn|Rosso vivo in autunno|acer campestre
+acer saccharinum|Silver maple|Acero argentato|20-30|P|0|Five deep, sharply toothed lobes, silver below|Cinque lobi profondi e molto dentati, argentata sotto|Grey, peels in long strips when old|Grigia, da vecchia si sfoglia in lunghe strisce|Large winged seeds in late spring|Grandi semi alati a fine primavera|Red maple has shallower lobes|L'acero rosso ha lobi meno profondi|acer rubrum
+acer rubrum|Red maple|Acero rosso|15-25|P|0|3–5 toothed lobes, whitish below, bright red in autumn|3–5 lobi dentati, biancastra sotto, rosso vivo in autunno|Smooth and grey, later scaly|Liscia e grigia, poi a scaglie|Small red winged seeds in spring|Piccoli semi alati rossi in primavera|Its red flowers open before the leaves|I fiori rossi si aprono prima delle foglie|acer saccharinum
+acer saccharum|Sugar maple|Acero da zucchero|20-30|P|0|Five lobes with few long teeth, orange in autumn|Cinque lobi con pochi denti lunghi, arancione in autunno|Grey-brown, in long ridges|Grigio-bruna, a lunghe creste|Winged seeds in a U shape|Semi alati a forma di U|Norway maple has milky sap in the leaf stalk|L'acero riccio ha lattice bianco nel picciolo|acer platanoides
+acer griseum|Paperbark maple|Acero dalla corteccia di carta|5-10|P|0|Made of three leaflets, red in autumn|Composta da tre foglioline, rossa in autunno|Cinnamon red, peels in thin curls|Rosso cannella, si arriccia in fogli sottili|Large winged seeds|Grandi semi alati|The bark is enough to know it|Basta la corteccia per riconoscerlo|
+alnus alnobetula|Green alder|Ontano verde|1-4|N|0|Oval, finely toothed, slightly sticky|Ovale, finemente dentata, un po' appiccicosa|Smooth and grey-brown|Liscia e grigio-bruna|Small woody cones on stalks|Piccoli coni legnosi con peduncolo|A shrub of damp mountain slopes|È un arbusto dei pendii umidi di montagna|alnus incana
+alnus cordata|Italian alder|Ontano napoletano|15-25|P|0|Heart-shaped, shiny, finely toothed|A cuore, lucida, finemente dentata|Grey-brown, slightly cracked|Grigio-bruna, poco fessurata|Large woody cones, 2–3 cm|Grandi coni legnosi, 2–3 cm|Black alder has a notched leaf tip|L'ontano nero ha la punta della foglia incavata|alnus glutinosa
+betula pubescens|Downy birch|Betulla pubescente|10-20|N|0|Rounded triangle, single teeth, downy when young|Triangolo arrotondato, denti semplici, pelosa da giovane|Greyish white, without black cracks at the base|Bianco-grigia, senza fessure nere alla base|Small hanging catkins that fall apart|Piccoli amenti pendenti che si sfaldano|Silver birch has bald, warty, hanging twigs|La betulla bianca ha rametti pendenti senza peli|betula pendula
+betula utilis|Himalayan birch|Betulla dell'Himalaya|10-20|P|0|Oval, toothed, with strong veins|Ovale, dentata, con nervature marcate|Pure white, peels in papery sheets|Bianchissima, si sfoglia in fogli sottili|Hanging catkins|Amenti pendenti|Whiter than silver birch and without black cracks|È più bianca della betulla bianca e senza fessure nere|betula pendula
+betula nigra|River birch|Betulla nera|12-25|P|0|Diamond-shaped, double-toothed|Romboidale, doppiamente dentata|Salmon to brown, peels in shaggy curls|Da salmone a bruna, si sfoglia in riccioli|Upright catkins that ripen in spring|Amenti eretti che maturano in primavera|The shaggy pinkish bark is typical|È tipica la corteccia rosata e arruffata|betula pendula
+quercus cerris|Turkey oak|Cerro|20-35|S|0|Long, rough, with narrow pointed lobes|Lunga, ruvida, con lobi stretti e appuntiti|Dark, deep furrows, orange at the bottom|Scura, con solchi profondi e arancioni sul fondo|Acorns in a shaggy cup|Ghiande in una cupola con lunghi ricci|The shaggy cup is unmistakable|La cupola riccia è inconfondibile|quercus robur
+quercus ilex|Holm oak|Leccio|10-25|P|0|Evergreen, leathery, felt-white below, sometimes spiny|Sempreverde, coriacea, bianca e feltrosa sotto, a volte spinosa|Dark, in small square plates|Scura, a piccole placche quadrate|Pointed acorns, half in a grey cup|Ghiande appuntite, per metà in una cupola grigia|Holly has shiny leaves without felt|L'agrifoglio ha foglie lucide senza feltro|quercus suber
+quercus suber|Cork oak|Quercia da sughero|10-20|P|0|Evergreen, small, grey below, few teeth|Sempreverde, piccola, grigia sotto, pochi denti|Very thick, light and corky|Molto spessa, leggera e sugherosa|Acorns, half in a scaly cup|Ghiande, per metà in una cupola a scaglie|Harvested trunks are smooth and red|I tronchi appena decorticati sono lisci e rossi|quercus ilex
+quercus palustris|Pin oak|Quercia di palude|18-28|P|0|Very deep lobes ending in bristles, red in autumn|Lobi molto profondi che finiscono in setole, rossa in autunno|Smooth and grey-brown for long|Liscia e grigio-bruna a lungo|Small round acorns in a flat cup|Piccole ghiande tonde in una cupola piatta|The lower branches hang down|I rami bassi pendono verso terra|quercus rubra
+quercus frainetto|Hungarian oak|Farnetto|20-30|P|0|Very large, many deep rounded lobes|Molto grande, con molti lobi arrotondati e profondi|Grey, finely cracked|Grigia, finemente fessurata|Acorns in a cup with loose scales|Ghiande in una cupola a scaglie larghe|Pedunculate oak has smaller leaves with few lobes|La farnia ha foglie più piccole con pochi lobi|quercus robur
+corylus colurna|Turkish hazel|Nocciolo di Costantinopoli|12-22|P|0|Heart-shaped, double-toothed|A cuore, doppiamente dentata|Pale brown, corky and flaking|Bruno chiaro, sugherosa, a scaglie|Clusters of nuts in fringed sticky husks|Gruppi di nocciole in involucri frangiati e appiccicosi|A real tree with one trunk, unlike common hazel|È un vero albero con un solo tronco, a differenza del nocciolo|corylus avellana
+fraxinus angustifolia|Narrow-leaved ash|Frassino ossifillo|15-25|P|0|Made of 7–13 narrow leaflets|Composta da 7–13 foglioline strette|Dark grey, deeply cracked|Grigio scuro, molto fessurata|Bunches of seeds with a single wing|Mazzi di semi con una sola ala|European ash has black buds, this one brown|Il frassino maggiore ha gemme nere, questo brune|fraxinus excelsior
+tilia tomentosa|Silver lime|Tiglio argentato|20-30|P|0|Heart-shaped, white felt below|A cuore, con feltro bianco sotto|Grey, finely furrowed|Grigia, a solchi fini|Small oval nuts hanging from a pale wing|Piccole noci ovali appese a un'ala chiara|The leaves flash white in the wind|Con il vento le foglie sembrano bianche|tilia platyphyllos
+tilia europaea|Common lime|Tiglio comune|20-35|N|0|Heart-shaped, 6–10 cm, small pale tufts below|A cuore, 6–10 cm, piccoli ciuffi chiari sotto|Grey, finely furrowed, often with burrs|Grigia, a solchi fini, spesso con escrescenze|Small round nuts hanging from a pale wing|Piccole noci tonde appese a un'ala chiara|A natural hybrid of the two native limes|È un ibrido naturale dei due tigli autoctoni|tilia cordata
+ulmus minor|Field elm|Olmo campestre|10-30|N|0|Smooth above, toothed, uneven at the base|Liscia sopra, dentata, asimmetrica alla base|Grey-brown, deeply cracked; twigs often corky|Grigio-bruna, molto fessurata; rametti spesso sugherosi|Round wing with the seed near the top|Ala tonda con il seme vicino alla punta|Wych elm has large rough leaves|L'olmo montano ha foglie grandi e ruvide|ulmus glabra
+ulmus laevis|European white elm|Olmo ciliato|15-30|N|0|Very uneven base, hooked teeth, soft below|Base molto asimmetrica, denti a uncino, morbida sotto|Grey-brown, in broad thin flakes|Grigio-bruna, a scaglie larghe e sottili|Fringed round wings on long stalks|Ali tonde e frangiate su lunghi peduncoli|Other elms have fruits almost without stalks|Gli altri olmi hanno frutti quasi senza peduncolo|ulmus glabra
+zelkova serrata|Japanese zelkova|Zelkova del Giappone|15-25|P|0|Oval with large even teeth, orange-red in autumn|Ovale con grandi denti regolari, rosso-arancio in autunno|Smooth and grey, flakes with age|Liscia e grigia, si sfoglia con l'età|Tiny green nuts without wings|Minuscole noci verdi senza ali|Elms have uneven leaf bases and winged seeds|Gli olmi hanno foglie asimmetriche e semi alati|ulmus minor
+populus canadensis|Hybrid black poplar|Pioppo ibrido|20-35|P|0|Triangular, shiny, with a flat stalk|Triangolare, lucida, con picciolo piatto|Grey, with straight deep furrows|Grigia, con solchi dritti e profondi|Hanging catkins with cottony seeds|Amenti pendenti con semi cotonosi|Planted in straight rows for its wood|Piantato in filari per il legno|populus nigra
+salix babylonica|Weeping willow|Salice piangente|8-18|P|0|Narrow and pointed, 8–15 cm|Stretta e appuntita, 8–15 cm|Grey-brown, furrowed|Grigio-bruna, solcata|Small catkins in spring|Piccoli amenti in primavera|Its long twigs hang down to the ground|I lunghi rami pendono fino a terra|salix alba
+salix purpurea|Purple willow|Salice rosso|2-5|N|0|Narrow, blue-green, widest near the tip, often in pairs|Stretta, verde-azzurra, più larga verso la punta, spesso a coppie|Smooth and grey; young twigs reddish|Liscia e grigia; rametti giovani rossastri|Slender silky catkins|Amenti sottili e setosi|Osier has much longer leaves|Il salice da vimini ha foglie molto più lunghe|salix viminalis
+salix viminalis|Osier|Salice da vimini|3-8|N|0|Very long and narrow, silver and silky below|Lunghissima e stretta, argentata e setosa sotto|Grey-green, shallow furrows|Grigio-verde, poco solcata|Silky catkins before the leaves|Amenti setosi prima delle foglie|Its long rods are used for baskets|I suoi lunghi rami servono per fare cesti|salix alba
+salix fragilis|Crack willow|Salice fragile|8-20|N|0|Long, pointed, shiny, coarse teeth|Lunga, appuntita, lucida, con denti grossi|Grey, deeply furrowed|Grigia, con solchi profondi|Catkins with cottony seeds|Amenti con semi cotonosi|Its twigs snap off cleanly with a crack|I rametti si spezzano di netto con uno schiocco|salix alba
+salix eleagnos|Hoary willow|Salice ripaiolo|2-8|N|0|Very narrow like rosemary, white felt below|Strettissima come il rosmarino, con feltro bianco sotto|Grey-brown, cracked|Grigio-bruna, fessurata|Slender catkins|Amenti sottili|Typical of gravel banks along rivers|Tipico dei greti dei fiumi|salix viminalis
+morus alba|White mulberry|Gelso bianco|8-15|P|0|Shiny, very varied, with or without lobes|Lucida, molto variabile, con o senza lobi|Grey-brown and furrowed|Grigio-bruna e solcata|Berries like blackberries, white to violet, sweet|More bianche o viola, dolci|Once planted in Ticino to feed silkworms|In Ticino si piantava per nutrire i bachi da seta|morus nigra
+morus nigra|Black mulberry|Gelso nero|6-12|P|0|Rough, dark, heart-shaped, seldom lobed|Ruvida, scura, a cuore, raramente lobata|Orange-brown and rough|Bruno-arancio e ruvida|Large dark red to black berries, juicy|Grandi more da rosso scuro a nere, succose|White mulberry has shiny smooth leaves|Il gelso bianco ha foglie lucide e lisce|morus alba
+ficus carica|Fig|Fico|3-8|A|1|Large, rough, with 3–5 deep lobes|Grande, ruvida, con 3–5 lobi profondi|Smooth and grey|Liscia e grigia|Edible figs, green to violet|Fichi commestibili, da verdi a viola|The white sap irritates the skin in the sun|Il lattice bianco irrita la pelle al sole|broussonetia papyrifera
+broussonetia papyrifera|Paper mulberry|Gelso da carta|6-15|I|0|Rough above, felt below, with or without lobes|Ruvida sopra, feltrosa sotto, con o senza lobi|Smooth and grey with pale stripes|Liscia e grigia con strisce chiare|Orange-red balls|Palline rosso-arancio|Mulberries have berries like blackberries|I gelsi hanno frutti simili a more|morus alba
+maclura pomifera|Osage orange|Maclura|8-15|P|1|Shiny, oval, with a long point; thorny twigs|Lucida, ovale, con punta lunga; rametti spinosi|Orange-brown, deeply furrowed|Bruno-arancio, con solchi profondi|Large green wrinkled balls, not edible|Grandi palle verdi rugose, non commestibili|The fruit looks like a green brain|Il frutto sembra un cervello verde|
+juglans nigra|Black walnut|Noce nero|20-35|P|0|Made of 11–23 toothed leaflets|Composta da 11–23 foglioline dentate|Nearly black, deeply furrowed|Quasi nera, con solchi profondi|Round nuts in a green husk that stains|Noci tonde in un mallo verde che macchia|Common walnut has 5–9 smooth-edged leaflets|Il noce comune ha 5–9 foglioline a bordo liscio|juglans regia
+pterocarya fraxinifolia|Caucasian wingnut|Noce del Caucaso|15-25|P|0|Very long, made of 11–25 toothed leaflets|Lunghissima, composta da 11–25 foglioline dentate|Grey, deeply furrowed|Grigia, con solchi profondi|Long hanging chains of winged nuts|Lunghe catene pendenti di noci alate|Often has several trunks near water|Spesso ha più tronchi, vicino all'acqua|juglans nigra
+carya ovata|Shagbark hickory|Noce hickory|15-30|P|0|Made of five large leaflets|Composta da cinque grandi foglioline|Grey, peels in long loose plates|Grigia, si stacca in lunghe placche|Round nuts in a thick four-part husk|Noci tonde in un guscio spesso in quattro parti|The shaggy trunk is typical|È tipico il tronco arruffato|juglans regia
+malus sylvestris|Crab apple|Melo selvatico|4-10|N|0|Oval, finely toothed, bald when mature|Ovale, finemente dentata, senza peli da adulta|Grey-brown, flaking|Grigio-bruna, a scaglie|Small hard sour apples, 2–3 cm|Piccole mele dure e aspre, 2–3 cm|Twigs often end in a thorn|I rametti spesso finiscono con una spina|malus domestica
+malus domestica|Apple|Melo|3-10|A|0|Oval, toothed, downy below|Ovale, dentata, pelosa sotto|Grey-brown, flaking|Grigio-bruna, a scaglie|Apples|Mele|Pear has glossy leaves and dark checked bark|Il pero ha foglie lucide e corteccia scura a quadretti|pyrus communis
+pyrus communis|Pear|Pero|6-18|A|0|Oval, glossy, long-stalked|Ovale, lucida, con picciolo lungo|Dark, cracked into small squares|Scura, fessurata a piccoli quadrati|Pears|Pere|White flowers with dark red stamens|Fiori bianchi con stami rosso scuro|malus domestica
+pyrus calleryana|Callery pear|Pero da fiore|8-15|P|0|Glossy, oval, wavy, red late in autumn|Lucida, ovale, ondulata, rossa ad autunno inoltrato|Grey-brown, finely cracked|Grigio-bruna, finemente fessurata|Tiny brown pears the size of a pea|Minuscole pere brune grandi come un pisello|Common street tree, white in early spring|Albero da viale comune, bianco a inizio primavera|pyrus communis
+cydonia oblonga|Quince|Cotogno|3-6|A|0|Oval, smooth edge, grey felt below|Ovale, bordo liscio, feltro grigio sotto|Grey-brown, flakes off in patches|Grigio-bruna, si stacca a chiazze|Large yellow scented fruits with down|Grandi frutti gialli, profumati e lanuginosi|Large single pink-white flowers in May|Grandi fiori singoli bianco-rosa in maggio|mespilus germanica
+mespilus germanica|Medlar|Nespolo comune|2-6|A|0|Long, dull, downy, 8–15 cm|Lunga, opaca, pelosa, 8–15 cm|Grey-brown, flaking|Grigio-bruna, a scaglie|Brown fruits, open at the end with five tips|Frutti bruni, aperti in fondo con cinque punte|Eaten only when very soft, after the frost|Si mangia solo molto morbida, dopo il gelo|cydonia oblonga
+eriobotrya japonica|Loquat|Nespolo del Giappone|3-8|P|0|Evergreen, very large, ribbed, rusty felt below|Sempreverde, molto grande, a coste, feltro rugginoso sotto|Grey-brown and rough|Grigio-bruna e ruvida|Orange fruits with large brown seeds|Frutti arancioni con grandi semi bruni|Flowers in autumn, bears fruit in spring|Fiorisce in autunno e matura in primavera|magnolia grandiflora
+sorbus torminalis|Wild service tree|Ciavardello|8-20|N|0|Maple-like, with pointed toothed lobes|Simile all'acero, con lobi appuntiti e dentati|Grey-brown, in small plates|Grigio-bruna, a piccole placche|Brown speckled berries|Bacche brune punteggiate|Maple leaves grow in opposite pairs, these one by one|Le foglie degli aceri sono a coppie opposte, queste singole|acer pseudoplatanus
+sorbus domestica|Service tree|Sorbo domestico|10-20|N|0|Made of 11–21 leaflets, toothed towards the tip|Composta da 11–21 foglioline, dentate verso la punta|Dark, cracked like that of a pear tree|Scura, fessurata come quella del pero|Fruits like tiny pears or apples, 2–3 cm|Frutti come piccole pere o mele, 2–3 cm|Rowan has smooth bark and small berries|Il sorbo degli uccellatori ha corteccia liscia e bacche piccole|sorbus aucuparia
+sorbus intermedia|Swedish whitebeam|Sorbo svedese|6-15|P|0|Oval with shallow rounded lobes, grey felt below|Ovale con lobi arrotondati poco profondi, feltro grigio sotto|Smooth and grey|Liscia e grigia|Clusters of orange-red berries|Grappoli di bacche rosso-arancio|Whitebeam leaves have no lobes|Le foglie del sorbo montano non hanno lobi|sorbus aria
+amelanchier ovalis|Snowy mespilus|Pero corvino|1-3|N|0|Small, oval, white felt below when young|Piccola, ovale, con feltro bianco sotto da giovane|Smooth and dark|Liscia e scura|Blue-black sweet berries|Bacche dolci nero-bluastre|White starry flowers on sunny rocks|Fiori bianchi a stella su rocce soleggiate|amelanchier lamarckii
+amelanchier lamarckii|Juneberry|Amelanchier di Lamarck|3-8|P|0|Oval, coppery when young, orange-red in autumn|Ovale, ramata da giovane, rosso-arancio in autunno|Smooth and grey|Liscia e grigia|Red to violet sweet berries in June|Bacche dolci da rosse a viola in giugno|Many loose white flowers in April|Tanti fiori bianchi leggeri in aprile|amelanchier ovalis
+crataegus monogyna|Common hawthorn|Biancospino comune|2-8|N|0|Small, 3–7 deep lobes|Piccola, con 3–7 lobi profondi|Brown, in small plates|Bruna, a piccole placche|Red berries with one stone|Bacche rosse con un solo nocciolo|Midland hawthorn has shallow lobes and two stones|Il biancospino selvatico ha lobi poco profondi e due noccioli|crataegus laevigata
+crataegus laevigata|Midland hawthorn|Biancospino selvatico|2-6|N|0|Small, 3 shallow rounded lobes|Piccola, con 3 lobi arrotondati poco profondi|Grey-brown, in small plates|Grigio-bruna, a piccole placche|Red berries with two or three stones|Bacche rosse con due o tre noccioli|Common hawthorn has deeply cut leaves|Il biancospino comune ha foglie molto incise|crataegus monogyna
+prunus spinosa|Blackthorn|Prugnolo|1-4|N|0|Small, oval, finely toothed|Piccola, ovale, finemente dentata|Nearly black, very thorny twigs|Quasi nera, rametti molto spinosi|Blue-black sloes, very sour|Prugnole nero-bluastre, molto aspre|White flowers before the leaves|Fiori bianchi prima delle foglie|prunus cerasifera
+prunus mahaleb|Mahaleb cherry|Ciliegio canino|2-8|N|0|Small, round, shiny, finely toothed|Piccola, tonda, lucida, finemente dentata|Grey-brown with horizontal marks|Grigio-bruna con segni orizzontali|Tiny black bitter cherries|Minuscole ciliegie nere e amare|Wild cherry has larger, longer leaves|Il ciliegio selvatico ha foglie più grandi e lunghe|prunus avium
+prunus cerasifera|Cherry plum|Mirabolano|4-10|P|0|Oval, toothed; dark red in the common garden form|Ovale, dentata; rosso scuro nella forma da giardino|Dark brown, cracked|Bruno scuro, fessurata|Round yellow or red plums, 2–3 cm|Prugne tonde gialle o rosse, 2–3 cm|One of the first trees to flower|È uno dei primi alberi a fiorire|prunus spinosa
+prunus domestica|Plum|Prugno|4-10|A|0|Oval, dull, wrinkled, downy below|Ovale, opaca, rugosa, pelosa sotto|Dark grey-brown, cracked|Grigio-bruno scuro, fessurata|Plums, blue, red or yellow|Prugne blu, rosse o gialle|Cherry plum has thin shiny green twigs|Il mirabolano ha rametti sottili, verdi e lucidi|prunus cerasifera
+prunus serrulata|Japanese cherry|Ciliegio da fiore|4-10|P|0|Oval with long bristle-like teeth|Ovale con denti lunghi e sottili|Shiny brown with horizontal bands|Bruna e lucida con bande orizzontali|Seldom any fruit|Raramente fa frutti|Grown for its pink or white, often double flowers|Coltivato per i fiori rosa o bianchi, spesso doppi|prunus avium
+prunus laurocerasus|Cherry laurel|Lauroceraso|2-6|I|2|Evergreen, thick, shiny, 10–18 cm|Sempreverde, spessa, lucida, 10–18 cm|Smooth and dark grey|Liscia e grigio scuro|Upright spikes of black berries, poisonous|Spighe erette di bacche nere, velenose|Crushed leaves smell of bitter almonds|Le foglie stropicciate sanno di mandorla amara|laurus nobilis
+prunus armeniaca|Apricot|Albicocco|3-8|A|0|Broad, nearly round, with a short tip|Larga, quasi tonda, con una punta corta|Dark red-brown, cracked|Bruno-rossa scura, fessurata|Apricots|Albicocche|In Switzerland grown above all in Valais|In Svizzera si coltiva soprattutto in Vallese|prunus persica
+prunus persica|Peach|Pesco|3-7|A|0|Long and narrow, 7–15 cm, often folded|Lunga e stretta, 7–15 cm, spesso piegata|Dark grey, scaly|Grigio scuro, a scaglie|Peaches with a furrowed stone|Pesche con nocciolo solcato|Almond has shorter leaves and dry green fruits|Il mandorlo ha foglie più corte e frutti verdi asciutti|prunus dulcis
+prunus dulcis|Almond|Mandorlo|4-8|P|1|Long, narrow, finely toothed|Lunga, stretta, finemente dentata|Dark, cracked into small plates|Scura, fessurata a piccole placche|Green velvety fruits holding the almond|Frutti verdi vellutati che contengono la mandorla|Bitter almonds are poisonous|Le mandorle amare sono velenose|prunus persica
+prunus cerasus|Sour cherry|Ciliegio acido|3-8|A|0|Oval, shiny, stiff, bald|Ovale, lucida, rigida, senza peli|Grey-brown with horizontal bands|Grigio-bruna con bande orizzontali|Bright red sour cherries|Ciliegie aspre rosso vivo|Wild cherry has larger, duller leaves|Il ciliegio selvatico ha foglie più grandi e opache|prunus avium
+prunus serotina|Black cherry|Ciliegio tardivo|8-20|I|1|Oval, leathery, very shiny|Ovale, coriacea, molto lucida|Dark, in curling plates|Scura, a placche arricciate|Long clusters of dark red to black cherries|Lunghi grappoli di ciliegie da rosso scuro a nere|Bird cherry has matt leaves|Il pado ha foglie opache|prunus padus
+prunus lusitanica|Portugal laurel|Lauro del Portogallo|3-8|P|2|Evergreen, dark, shiny, toothed; red stalks|Sempreverde, scura, lucida, dentata; piccioli rossi|Smooth and dark grey|Liscia e grigio scuro|Long spikes of small dark berries, poisonous|Lunghe spighe di piccole bacche scure, velenose|Cherry laurel has larger leaves with green stalks|Il lauroceraso ha foglie più grandi con piccioli verdi|prunus laurocerasus
+aesculus carnea|Red horse chestnut|Ippocastano rosso|10-20|P|1|Hand-shaped, 5 crinkled dark leaflets|A mano, con 5 foglioline scure e increspate|Grey-green, slightly cracked|Grigio-verde, poco fessurata|Brown seeds in a husk with few or no spines|Semi bruni in un guscio con poche spine o nessuna|Pink-red flowers in May|Fiori rosso-rosa in maggio|aesculus hippocastanum
+koelreuteria paniculata|Golden rain tree|Koelreuteria|6-12|P|0|Made of many deeply toothed leaflets|Composta da molte foglioline molto dentate|Grey-brown, furrowed|Grigio-bruna, solcata|Papery bladders like small lanterns|Vesciche cartacee simili a piccole lanterne|Yellow flowers in midsummer|Fiori gialli in piena estate|
+cotinus coggygria|Smoke tree|Scotano|2-5|S|1|Round, smooth-edged, on a long stalk, red in autumn|Tonda, a bordo liscio, con picciolo lungo, rossa in autunno|Grey-brown, in thin scales|Grigio-bruna, a scaglie sottili|Tiny seeds in a cloud of pinkish hairs|Minuscoli semi in una nuvola di peli rosati|In summer it looks wrapped in smoke|In estate sembra avvolto dal fumo|cercis siliquastrum
+rhus typhina|Staghorn sumac|Sommacco maggiore|3-7|I|1|Very long, made of 11–31 toothed leaflets, red in autumn|Lunghissima, composta da 11–31 foglioline dentate, rossa in autunno|Brown; twigs velvety like a stag's antlers|Bruna; rametti vellutati come corna di cervo|Upright dark red furry cones|Pannocchie erette, rosso scuro e pelose|It is forbidden to plant it in Switzerland|In Svizzera è vietato piantarlo|ailanthus altissima
+gleditsia triacanthos|Honey locust|Spino di Giuda|15-30|P|0|Made of many tiny leaflets|Composta da molte foglioline minuscole|Grey; often with bunches of long thorns|Grigia; spesso con mazzi di lunghe spine|Long, twisted, dark brown pods, 20–40 cm|Lunghi baccelli ritorti bruno scuro, 20–40 cm|Black locust has round leaflets and short pods|La robinia ha foglioline tonde e baccelli corti|robinia pseudoacacia
+styphnolobium japonicum|Pagoda tree|Sofora del Giappone|12-25|P|1|Made of 7–17 pointed leaflets|Composta da 7–17 foglioline appuntite|Grey-brown, furrowed; green twigs|Grigio-bruna, solcata; rametti verdi|Pods pinched between the seeds like beads|Baccelli strozzati fra i semi, come perle|Flowers in August, when few trees do|Fiorisce in agosto, quando pochi alberi lo fanno|robinia pseudoacacia
+albizia julibrissin|Silk tree|Albizia|5-10|P|0|Feathery, with tiny leaflets that fold at night|Piumosa, con minuscole foglioline che si chiudono di notte|Smooth and grey|Liscia e grigia|Flat straw-coloured pods|Baccelli piatti color paglia|Pink flowers like powder brushes|Fiori rosa come pennelli da cipria|acacia dealbata
+gymnocladus dioicus|Kentucky coffee tree|Albero del caffè del Kentucky|12-25|P|1|Huge, up to 90 cm, with many leaflets|Enorme, fino a 90 cm, con molte foglioline|Grey, with thin raised ridges|Grigia, con sottili creste rialzate|Thick brown pods with hard seeds|Baccelli bruni e spessi con semi duri|In winter it has only few thick twigs|In inverno ha solo pochi rametti grossi|gleditsia triacanthos
+cercidiphyllum japonicum|Katsura|Katsura|8-20|P|0|Round to heart-shaped, in pairs, yellow to pink in autumn|Da tonda a cuore, a coppie, da gialla a rosa in autunno|Grey-brown, peels in strips|Grigio-bruna, si stacca in strisce|Bunches of tiny banana-shaped pods|Mazzetti di piccoli baccelli a forma di banana|Falling leaves smell of caramel|Le foglie che cadono sanno di caramello|cercis siliquastrum
+laburnum alpinum|Alpine laburnum|Maggiociondolo alpino|4-10|S|2|Made of three leaflets, bald, light green|Composta da tre foglioline senza peli, verde chiaro|Smooth and greenish|Liscia e verdastra|Flat bald pods with a thin wing|Baccelli piatti senza peli, con un bordo sottile|Every part is very poisonous|Ogni parte è molto velenosa|laburnum anagyroides
+acacia dealbata|Mimosa|Mimosa|5-15|I|0|Silver-green and feathery, evergreen|Verde argento e piumosa, sempreverde|Smooth and grey-green|Liscia e grigio-verde|Flat brown pods|Baccelli piatti e bruni|Yellow flower balls in late winter|Fiori a palline gialle a fine inverno|albizia julibrissin
+catalpa bignonioides|Indian bean tree|Catalpa|8-15|P|0|Very large, heart-shaped, light green|Molto grande, a cuore, verde chiaro|Grey-brown, in thin scales|Grigio-bruna, a scaglie sottili|Pods like long thin cigars, 20–40 cm|Baccelli come sigari lunghi e sottili, 20–40 cm|Empress tree has oval capsules and downy leaves|La paulonia ha capsule ovali e foglie vellutate|paulownia tomentosa
+davidia involucrata|Handkerchief tree|Albero dei fazzoletti|8-18|P|0|Heart-shaped, sharply toothed, like a lime leaf|A cuore, molto dentata, simile a quella del tiglio|Brown, in small scales|Bruna, a piccole scaglie|Hard round fruits hanging singly|Frutti duri e tondi, pendenti e singoli|In May it seems hung with white handkerchiefs|In maggio sembra coperto di fazzoletti bianchi|tilia platyphyllos
+cornus mas|Cornelian cherry|Corniolo|2-7|N|0|Oval, with curved veins|Ovale, con nervature ricurve|Yellow-brown, in small scales|Giallo-bruna, a piccole scaglie|Oblong red edible fruits|Frutti rossi allungati, commestibili|Yellow flowers in March, before the leaves|Fiori gialli in marzo, prima delle foglie|cornus sanguinea
+cornus sanguinea|Common dogwood|Sanguinella|1-4|N|0|Oval, with 3–4 pairs of curved veins, red in autumn|Ovale, con 3–4 coppie di nervature ricurve, rossa in autunno|Grey-brown; twigs red in the sun|Grigio-bruna; rametti rossi al sole|Black berries in flat clusters|Bacche nere in grappoli piatti|Cornelian cherry has red fruits|Il corniolo ha frutti rossi|cornus mas
+cornus kousa|Kousa dogwood|Corniolo giapponese|4-7|P|0|Oval, wavy, with curved veins|Ovale, ondulata, con nervature ricurve|Flakes off in grey and brown patches|Si stacca a chiazze grigie e brune|Red fruits like raspberries on long stalks|Frutti rossi simili a lamponi su lunghi peduncoli|Four pointed white petals in June|Quattro petali bianchi appuntiti in giugno|cornus florida
+cornus florida|Flowering dogwood|Corniolo da fiore|4-8|P|1|Oval, with curved veins, red in autumn|Ovale, con nervature ricurve, rossa in autunno|Dark, in small squares like alligator skin|Scura, a piccoli quadrati come pelle di coccodrillo|Tight clusters of shiny red berries, not edible|Gruppi di bacche rosse lucide, non commestibili|Four white or pink petals with a notch, in April|Quattro petali bianchi o rosa intaccati, in aprile|cornus kousa
+nyssa sylvatica|Black tupelo|Nissa silvestre|10-20|P|0|Oval, shiny, smooth-edged, scarlet in autumn|Ovale, lucida, a bordo liscio, scarlatta in autunno|Grey-brown, deeply cracked into blocks|Grigio-bruna, molto fessurata a blocchi|Small blue-black fruits|Piccoli frutti nero-bluastri|One of the brightest trees in autumn|È uno degli alberi più accesi in autunno|diospyros lotus
+magnolia soulangeana|Saucer magnolia|Magnolia di Soulange|4-8|P|0|Large, oval, widest near the tip, falls in autumn|Grande, ovale, più larga verso la punta, cade in autunno|Smooth and light grey|Liscia e grigio chiaro|Knobbly cones with red seeds|Frutti bitorzoluti con semi rossi|Large pink goblets before the leaves|Grandi calici rosa prima delle foglie|magnolia kobus
+magnolia kobus|Kobus magnolia|Magnolia kobus|6-12|P|0|Oval, widest near the tip, falls in autumn|Ovale, più larga verso la punta, cade in autunno|Smooth and grey|Liscia e grigia|Knobbly pink fruits with red seeds|Frutti rosa bitorzoluti con semi rossi|White flowers with six petals before the leaves|Fiori bianchi con sei petali prima delle foglie|magnolia stellata
+magnolia stellata|Star magnolia|Magnolia stellata|2-4|P|0|Narrow oval, 5–10 cm, falls in autumn|Ovale stretta, 5–10 cm, cade in autunno|Smooth and silver-grey|Liscia e grigio argento|Small twisted fruits, seldom formed|Piccoli frutti contorti, rari|White flowers with 12–18 narrow petals|Fiori bianchi con 12–18 petali stretti|magnolia kobus
+parrotia persica|Persian ironwood|Parrozia|5-12|P|0|Oval, wavy, yellow to purple in autumn|Ovale, ondulata, da gialla a porpora in autunno|Flakes off like that of a plane tree|Si stacca a chiazze come nel platano|Small woody capsules|Piccole capsule legnose|Beech has leaves with a smoother edge and grey bark|Il faggio ha foglie dal bordo più liscio e corteccia grigia|fagus sylvatica
+olea europaea|Olive|Olivo|3-10|P|0|Evergreen, narrow, silver below|Sempreverde, stretta, argentata sotto|Grey, gnarled and full of hollows when old|Grigia, nodosa e piena di cavità da vecchia|Olives, green to black|Olive, da verdi a nere|Grown on sunny slopes in Ticino|Si coltiva sui pendii soleggiati del Ticino|elaeagnus angustifolia
+ligustrum lucidum|Chinese privet|Ligustro lucido|4-10|P|1|Evergreen, thick, shiny, pointed, in pairs|Sempreverde, spessa, lucida, appuntita, a coppie|Smooth and grey|Liscia e grigia|Large clusters of blue-black berries, poisonous|Grandi grappoli di bacche nero-bluastre, velenose|Camphor tree leaves are scented and grow singly|Le foglie della canfora sono profumate e singole|cinnamomum camphora
+syringa vulgaris|Lilac|Lillà|2-6|P|0|Heart-shaped, smooth edge, in pairs|A cuore, bordo liscio, a coppie|Grey-brown, peels in strips|Grigio-bruna, si stacca in strisce|Brown pointed capsules|Capsule brune e appuntite|Scented violet or white flower clusters in May|Grappoli di fiori profumati viola o bianchi in maggio|catalpa bignonioides
+osmanthus fragrans|Sweet osmanthus|Osmanto odoroso|3-8|P|0|Evergreen, leathery, in pairs, sometimes toothed|Sempreverde, coriacea, a coppie, a volte dentata|Smooth and grey|Liscia e grigia|Small violet olives, seldom formed|Piccole olive viola, rare|In autumn it scents whole gardens around the lakes|In autunno profuma interi giardini lungo i laghi|laurus nobilis
+laurus nobilis|Bay laurel|Alloro|3-10||0|Evergreen, wavy edge, smells of the kitchen spice|Sempreverde, bordo ondulato, profumo di cucina|Smooth and dark grey|Liscia e grigio scuro|Black berries, 1–1.5 cm|Bacche nere di 1–1,5 cm|Cherry laurel is poisonous and smells of almond|Il lauroceraso è velenoso e sa di mandorla|prunus laurocerasus
+cinnamomum camphora|Camphor tree|Albero della canfora|10-20|P|1|Evergreen, shiny, three main veins, smells of camphor|Sempreverde, lucida, tre nervature principali, odore di canfora|Grey-brown, furrowed lengthwise|Grigio-bruna, solcata nel senso della lunghezza|Small black berries|Piccole bacche nere|Runs wild around Lake Maggiore and Lake Lugano|Si inselvatichisce attorno al Verbano e al Ceresio|laurus nobilis
+arbutus unedo|Strawberry tree|Corbezzolo|2-8|P|0|Evergreen, shiny, toothed, red stalk|Sempreverde, lucida, dentata, picciolo rosso|Red-brown, peels in thin strips|Bruno-rossa, si stacca in strisce sottili|Red warty balls, edible|Palline rosse granulose, commestibili|Flowers and fruits together in autumn|In autunno porta insieme fiori e frutti|laurus nobilis
+eucalyptus globulus|Blue gum|Eucalipto|20-40|P|1|Long, curved like a sickle, strong scent|Lunga, ricurva a falce, molto profumata|Peels in long strips, smooth and pale below|Si stacca in lunghe strisce, sotto è liscia e chiara|Hard blue-grey capsules like small tops|Capsule dure grigio-azzurre a forma di trottola|Young leaves are round and blue-grey|Le foglie giovani sono tonde e grigio-azzurre|
+lagerstroemia indica|Crape myrtle|Lagerstroemia|3-7|P|0|Small, oval, smooth-edged, red in autumn|Piccola, ovale, a bordo liscio, rossa in autunno|Very smooth, beige to pinkish, flakes off|Molto liscia, da beige a rosata, si sfoglia|Brown round capsules|Capsule brune e tonde|Crinkled pink or red flowers in late summer|Fiori rosa o rossi increspati a fine estate|parrotia persica
+punica granatum|Pomegranate|Melograno|2-6|P|0|Narrow, shiny, smooth-edged|Stretta, lucida, a bordo liscio|Grey-brown, cracked|Grigio-bruna, fessurata|Large red fruits full of seeds|Grandi frutti rossi pieni di semi|Bright orange-red flowers in summer|Fiori rosso-arancio vivo in estate|
+diospyros kaki|Persimmon|Cachi|4-10|P|0|Large, shiny, oval, orange-red in autumn|Grande, lucida, ovale, rosso-arancio in autunno|Dark, cracked into small blocks|Scura, fessurata a piccoli blocchi|Orange fruits that stay on after the leaves fall|Frutti arancioni che restano dopo la caduta delle foglie|A typical garden tree in Ticino|È un tipico albero da giardino in Ticino|diospyros lotus
+diospyros lotus|Date plum|Falso loto|6-12|I|0|Oval, pointed, shiny, smooth-edged|Ovale, appuntita, lucida, a bordo liscio|Dark, cracked into small squares|Scura, fessurata a piccoli quadrati|Small yellow to blue-black fruits, 1–2 cm|Piccoli frutti da gialli a nero-bluastri, 1–2 cm|Runs wild in Ticino|In Ticino si inselvatichisce|diospyros kaki
+tamarix gallica|Tamarisk|Tamerice|2-6|P|0|Tiny blue-green scales on thin twigs|Minuscole squame verde-azzurre su rametti sottili|Dark brown, furrowed|Bruno scuro, solcata|Tiny capsules with hairy seeds|Minuscole capsule con semi piumosi|Clouds of small pink flowers|Nuvole di piccoli fiori rosa|juniperus communis
+buxus sempervirens|Box|Bosso|1-6|N|1|Evergreen, tiny, thick, shiny, in pairs|Sempreverde, minuscola, spessa, lucida, a coppie|Yellow-grey, finely cracked|Giallo-grigia, finemente fessurata|Small capsules with three horns|Piccole capsule con tre cornetti|Often damaged by the box tree moth|Spesso è danneggiato dalla piralide|
+euonymus europaeus|Spindle|Berretta del prete|2-6|N|2|Oval, finely toothed, in pairs, pink-red in autumn|Ovale, finemente dentata, a coppie, rosso-rosa in autunno|Grey-green; young twigs square and green|Grigio-verde; rametti giovani quadrangolari e verdi|Pink four-part capsules with orange seeds, poisonous|Capsule rosa a quattro parti con semi arancioni, velenose|The fruits look like a priest's hat|I frutti sembrano il cappello di un prete|
+frangula alnus|Alder buckthorn|Frangola|1-5|N|1|Oval, smooth edge, straight parallel veins|Ovale, bordo liscio, nervature dritte e parallele|Dark with pale dots|Scura con puntini chiari|Berries from red to black, poisonous|Bacche da rosse a nere, velenose|Common buckthorn has toothed leaves and thorns|Lo spinocervino ha foglie dentate e spine|rhamnus cathartica
+rhamnus cathartica|Common buckthorn|Spinocervino|2-5|N|1|Oval, finely toothed, curved veins|Ovale, finemente dentata, nervature ricurve|Dark, peels in rings|Scura, si stacca ad anelli|Black berries, poisonous|Bacche nere, velenose|Many twigs end in a thorn|Molti rametti finiscono con una spina|frangula alnus
+hippophae rhamnoides|Sea buckthorn|Olivello spinoso|1-5|N|0|Narrow, silver-grey|Stretta, grigio argento|Brown; twigs with strong thorns|Bruna; rametti con forti spine|Many orange berries, sour and edible|Tante bacche arancioni, aspre e commestibili|Grows on gravel banks|Cresce sui greti|elaeagnus angustifolia
+elaeagnus angustifolia|Russian olive|Olivagno|3-7|P|0|Narrow, dull green above, silver below|Stretta, verde opaco sopra, argentata sotto|Dark red-brown, peels in strips|Bruno-rossa scura, si stacca in strisce|Small yellowish fruits like olives|Piccoli frutti giallastri simili a olive|Olive is evergreen|L'olivo è sempreverde|olea europaea
+sambucus nigra|Elder|Sambuco nero|2-7|N|1|Made of 5–7 toothed leaflets, smells strong|Composta da 5–7 foglioline dentate, odore forte|Grey-brown, corky, deeply cracked|Grigio-bruna, sugherosa, molto fessurata|Flat clusters of black berries, to be cooked|Grappoli piatti di bacche nere, da cuocere|Raw berries, leaves and bark are poisonous|Bacche crude, foglie e corteccia sono velenose|sambucus racemosa
+sambucus racemosa|Red elder|Sambuco rosso|1-4|N|1|Made of 5–7 narrow toothed leaflets|Composta da 5–7 foglioline strette e dentate|Grey-brown with corky pores|Grigio-bruna con pori sugherosi|Egg-shaped clusters of red berries|Grappoli ovali di bacche rosse|A shrub of mountain forests|È un arbusto dei boschi di montagna|sambucus nigra
+viburnum opulus|Guelder rose|Pallone di maggio|2-4|N|1|Three lobes, like a small maple leaf|Tre lobi, simile a una piccola foglia d'acero|Grey-brown, thin|Grigio-bruna, sottile|Hanging clusters of glassy red berries|Grappoli pendenti di bacche rosse e lucenti|The leaf stalk has small cup-shaped glands|Il picciolo ha piccole ghiandole a coppa|acer campestre
+viburnum lantana|Wayfaring tree|Lantana|1-4|N|1|Oval, wrinkled, grey felt below|Ovale, rugosa, feltro grigio sotto|Grey-brown; young twigs felted|Grigio-bruna; rametti giovani feltrosi|Berries that turn from red to black|Bacche che passano dal rosso al nero|In winter its buds have no scales|In inverno le gemme sono senza squame|sorbus aria
+staphylea pinnata|Bladdernut|Borsolo|2-5|N|0|Made of 5–7 finely toothed leaflets|Composta da 5–7 foglioline finemente dentate|Grey-brown with pale stripes|Grigio-bruna con strisce chiare|Puffy green bladders with hard seeds|Vesciche verdi gonfie con semi duri|Its seeds used to be made into rosaries|Con i semi si facevano rosari|sambucus nigra
+erica arborea|Tree heath|Erica arborea|1-4|S|0|Tiny dark green needles all around the twig|Minuscoli aghi verde scuro intorno al rametto|Red-brown, peels in thin strips|Bruno-rossa, si stacca in strisce sottili|Tiny dry capsules|Minuscole capsule secche|White flowers in spring, on sunny slopes in Ticino|Fiori bianchi in primavera, sui pendii soleggiati del Ticino|juniperus communis
+ligustrum vulgare|Wild privet|Ligustro comune|1-4|N|1|Narrow, smooth-edged, in pairs|Stretta, a bordo liscio, a coppie|Smooth and grey-brown|Liscia e grigio-bruna|Clusters of shiny black berries, poisonous|Grappoli di bacche nere lucide, velenose|Common in hedges|Comune nelle siepi|ligustrum lucidum
+melia azedarach|Chinaberry|Albero dei rosari|6-12|P|2|Made of many toothed leaflets, twice divided|Composta da molte foglioline dentate, divisa due volte|Dark, furrowed|Scura, solcata|Yellow berries that stay on all winter, poisonous|Bacche gialle che restano tutto l'inverno, velenose|Lilac-scented violet flowers in May|Fiori viola che profumano di lillà in maggio|koelreuteria paniculata
+citrus trifoliata|Trifoliate orange|Arancio trifogliato|2-5|P|0|Made of three leaflets with a winged stalk|Composta da tre foglioline con picciolo alato|Green twigs with very long thorns|Rametti verdi con spine lunghissime|Small downy oranges, very bitter|Piccole arance pelose, molto amare|The hardiest citrus, bare in winter|È l'agrume più resistente al freddo, spoglio in inverno|
+camellia japonica|Camellia|Camelia|2-7|P|0|Evergreen, thick, very shiny, finely toothed|Sempreverde, spessa, lucidissima, finemente dentata|Smooth and grey-beige|Liscia e grigio-beige|Round woody capsules with large seeds|Capsule legnose tonde con grandi semi|Flowers from winter to spring around Lake Maggiore|Fiorisce dall'inverno alla primavera attorno al Verbano|osmanthus fragrans
+chamaerops humilis|Dwarf fan palm|Palma nana|1-4|P|0|Stiff fans on thorny stalks|Ventagli rigidi su piccioli spinosi|Several short trunks wrapped in fibres|Più tronchi corti avvolti da fibre|Bunches of red-brown fruits|Grappoli di frutti bruno-rossi|Windmill palm has one trunk and no thorns|La palma di Fortune ha un solo tronco e niente spine|trachycarpus fortunei
+phoenix canariensis|Canary Island date palm|Palma delle Canarie|8-15|P|0|Huge arching feathers, spines at the base|Enormi foglie piumate ad arco, spine alla base|Thick trunk with diamond-shaped scars|Tronco grosso con cicatrici a rombo|Large bunches of orange fruits|Grandi grappoli di frutti arancioni|Windmill palm has fans instead of feathers|La palma di Fortune ha ventagli invece di piume|chamaerops humilis
+buddleja davidii|Butterfly bush|Buddleia|1-4|I|0|Long and narrow, white felt below|Lunga e stretta, feltro bianco sotto|Pale brown, peels in strips|Bruno chiaro, si stacca in strisce|Narrow brown capsules with countless seeds|Capsule brune e strette con innumerevoli semi|Long violet flower spikes, loved by butterflies|Lunghe spighe di fiori viola, amate dalle farfalle|salix caprea
 """, r"""# Pictures from Wikimedia Commons, chosen by hand: one tree per line, fields separated by |
-# key | whole tree | trunk | leaves | fruits. An empty field is searched for automatically.
-abies alba|Abies alba Wisła 1.jpg|Abies alba bark TK 2021-05-15 1.jpg|Abies alba foliage.jpg|Abies alba P26.jpg
-picea abies|Kuusk Keila-Paldiski rdt ääres.jpg|Norway Spruce bark detail.jpg|Needles of European spruce (Picea Abies), Vollersroda, Thuringia, Germany 01.jpg|Epicéa Cônes&branches FR.jpg
-larix decidua|L'A de Bran, (1798 m) Val d'Anniviers. Europese larix (Larix decidua) 01.JPG|Bark of the European Larch (Larix decidua), Weimar, Germany, March 24th 2018 01.jpg|Larix decidua-Nadelansatz.jpg|Larix decidua cone Embrun.jpg
-pinus sylvestris|Skuleskogen pine.jpg|Bark of pine.jpg|Close-up of pine-needle 85.JPG|Pine cones - Scots Pine.jpg
-pinus cembra|Tubla sun Juac cun Odles y Stevia Gherdëina.jpg|Swiss stone pine (pinus cembra) bark.jpg|Pinus cembra leaves.jpg|Pinus cembra - cone 2nd year RHu.JPG
-pinus nigra|Pine Trees on the Staffordshire Way, near Wrottesley Hall - geograph.org.uk - 384159.jpg|Austrian Pine Pinus nigra Bark Closeup 2000px.jpg|Atlas roslin pl Sosna czarna 5400 8396.jpg|Pinus nigra (European Black Pine) cone - Flickr - S. Rae.jpg
-pseudotsuga menziesii|Pseudotsuga menziesii glauca tree Marki.JPG|Trunk 3449.jpg|Nadelbaum030.JPG|Douglas fir cone.jpg
-taxus baccata|Taxus baccata01 by Line1.jpg|Cisy12(js).jpg|Taxus baccata brown leaves.jpg|Lumbar plant taxus arillus.jpg
-cedrus atlantica|Cedrus atlantica (champion tree) - Longwood Gardens - DSC00793.JPG|Cedrus libani subsp. atlantica Cedr atlaski 2019-08-03 03.jpg|Cedrus libani subsp. atlantica Cedr atlaski 2019-08-03 05.jpg|Cedrus libani ssp. atlantica 'Glauca' cone 02 by Line1.jpg
-cedrus deodara|Cedrus deodara by Fanghong.jpg|Cedrus deodara1.jpg|Cedrus deodara, Cambridge - 2.jpg|Cedar cones.jpg
-sequoiadendron giganteum|Sequoiadendron giganteum at Kenilworth Castle.jpg|Borke-mammutbaum.jpeg|Daniel Fuchs.CC-BY-SA.Sequoiadendron giganteum.jpg|Redwood cone.JPG
-ginkgo biloba|A ginkgo tree - geograph.org.uk - 6629928.jpg|Ginkgo biloba 002.JPG|Feuilles de Gingko Biloba.jpg|Ginkgo biloba 007.jpg
-acer pseudoplatanus|Acer pseudoplatanus 005.jpg|Acer pseudoplatanus textura del tronco.jpg|20260517 Pediaspis aceris 01.jpg|20130702Acer pseudoplatanus3.jpg
-acer platanoides|Acer platanoides Marki 2.JPG|Acer platanoides bark Bgd.jpg|Acer platanoides scanned leaf.jpg|Acer platanoides fruit kz.jpg
-acer campestre|Famous tree Cerhenická babyka (Acer campestre) near Park Květoslavy Šátkové in Cerhenice, Kolín District.jpg|Acer campestre bark 1.jpg|Acer campestre leaf 03 by Line1.JPG|Acer campestre 01 by-dpc.jpg
-acer opalus|Châlons - petit jard (39).JPG||Acer opalus leaf 01 by Line1.JPG|
-acer negundo|Acer negundo 44809168.jpg|Old Acer negundo bark BG.jpg|20130428Acer negundo1.jpg|Ясенолистен явор - крилатки.JPG
-acer palmatum|Spetchley Park, Japanese maple tree 'Acer palmatum' - geograph.org.uk - 8115493.jpg|Japanese Maple Acer palmatum (2012-055-A) Trunk Bark.JPG|2019-04-25 09 32 17 New spring leaves on a green-leaf Japanese Maple along Ladybank Lane in the Chantilly Highlands section of Oak Hill, Fairfax County, Virginia.jpg|2023-08-29 10 46 09 Immature fruit on a red-leaved Japanese Maple along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-fagus sylvatica|Surnenapoliana.jpg|Burrs on beech tree bark, Kingencleugh.JPG|20250630 beech hedge Panewniki Katowice Fagus sylvatica leaves.jpg|Fagus sylvatica - fruits and leaves.jpg
-castanea sativa|Edelkastanie (Castanea sativa) 1.jpg|Burghley House Park Mature Castanea sativa bark.jpg|Castanea sativa 0007.JPG|2007-09-02Castanea sativa06.jpg
-quercus robur|Cheviot Edward VII Coronation Oak.JPG|Efremov Grove - 2026 - Oak bark.jpg|Zomereik blad Quercus robur.jpg|Eichel der Stieleiche, Acorns of Quercus robur 1.JPG
-quercus petraea|Quercus petraea 06.jpg|Quercus petraea tronc.jpg|Quercus petraea in Christchurch Botanic Gardens 02.jpg|Quercus petraea 02.jpg
-quercus pubescens|Roverella di Carassai Albero monumentale delle Marche.jpg|Quercus pubescens sl32.jpg|Космат дъб – листа.jpg|Flora della Sardegna 003 (14).jpg
-quercus rubra|Quercus rubra @ Tortworth Court.jpg|Quercia rossa corteccia.jpg|Quercus rubra 2008 07 06 (2).JPG|2023-08-29 09 33 13 Immature acorns on a Red Oak along Willis Drive in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-carpinus betulus|Carpinus betulus - Hunsrück 001.jpg|Carpinus betulus trunk 01 by Line1.jpg|Hainbuche-Trieb 17-04-2005.jpg|Carpinus betulus 04 ies.jpg
-ostrya carpinifolia|Bornhövedstraße 78, Schwerin - Hopfenbuche (2026-05-13).jpg|Rombergpark-100330-11372-Ostrya-carpinifolia.jpg|Baden-Baden-Ostrya carpinifolia-24-Hopfenbuche-Blatt-2020-gje.jpg|Carpino nero particolare frutti.jpg
-betula pendula|Haltern am See, Westruper Heide, Solitärbaum -- 2025 -- 8748.jpg|Baumrinde Birke.jpg|Betula pendula (14).JPG|Puszcza Notecka, okolice Drewnianej Górki (5).JPG
-alnus glutinosa|20120904Alnus glutinosa01.jpg|Ruhland, Gartenanlage Hundemeile, Schwarzerle am Schwarzwasser-Ufer, Rinde, Winter, 03.jpg|Alnus glutinosa 20091015.jpg|Alnus glutinosa 051.jpg
-alnus incana|Alnus incana 10052009mr.jpg|(ms) Alnus incana 9.jpg|Alnus incana 010701.jpg|Alnus incana 010702.jpg
-corylus avellana|Corylus avellana shrub.jpg|Corylus avellana bark Siemianowice.jpg|20160928Corylus avellana1.jpg|Corylus avellana 0005.JPG
-fraxinus excelsior|Fraxinus excelsior 001.jpg|Esche Borke.jpg|20120901Park Wasserturm Hockenheim6.jpg|Ash Tree - seed pods.jpg
-fraxinus ornus|Bergpark Wilhelmshöhe - Baum 177 2019-05-23.JPG|Мъждрян - кора.JPG|Fraxinus ornus (subsp. ornus) sl10.jpg|Fraxinus ornus - Crni jasen (1)665.jpg
-tilia cordata|Tilia cordata 60.jpg|Tilia cordata - P1040864.jpg|20130502Tilia cordata2.jpg|Lime tree fruits.JPG
-tilia platyphyllos|NDOÖ 143 Gsanglinde Viechtwang Scharnstein 05 2015.jpg|Tilia platyphyllos bark.jpg|Tilia platyphyllos leaf.jpg|Tilia platyphyllos Owoce lipy 656.jpg
-ulmus glabra|Ulmus glabra in Golden Valley Tree Park, May 2022.jpg|Ulmus glabra Wych Elm bark.jpg|Dağ karaağacı-yaprak.JPG|Ulmus glabra seed 02.jpg
-populus nigra|Pappel an der Neckarwiese Heidelberg.jpg|Populus nigra bark.jpg|PopulusNigra4d.jpg|Populus nigra. Chopu.jpg
-populus tremula|Ospeholt i Hurdal.JPG|Ruhland, westlicher Bahndammweg bei SIAG, Zitterpappel, Rinde, Winter, 02.jpg|20130716Zitterpappel Schwetzinger Hardt4.jpg|Aspen (Populus tremula) wind-pollinated catkins pollination shedding pollen tiny seeds embedded in downy fluff in spring (pappus) (osp rakler frøspredning med vind fra hunnrakler om våren) Tjøme, Norway 2019-05-16 DSC02239.jpg
-populus alba|Populus alba 001.JPG|Lenticels on Poplar bark.jpg|Populus alba leaf.jpg|20130424Silberpappel Hockenheim5.jpg
-salix alba|Salix alba an der Isar.jpg|Salix alba bark.jpg|20130628Salix alba.jpg|Altrhein Kleiner Bodensee NSG BW KA Samen der Salix alba.JPG
-salix caprea|Salix caprea 032.jpg|20140206Salix Neulussheim3.jpg|Salix caprea 024.jpg|Salix caprea female TK 2.jpg
-platanus hispanica|Platanus.JPG|Münster, Park Sentmaring -- 2018 -- 0007.jpg|Platan klonolistny - liść.jpg|Annecy 2011 03.jpg
-platanus occidentalis|Pawling Sycamore, Valley Forge National Historic Park, Pennsylvania June 2024.jpg|American Sycamore bark - Platanus occidentalis, Leesylvania State Park, Woodbridge, Virginia.jpg|2020-07-25 08 39 33 American Sycamore leaves in mid-summer along Tranquility Lane in the Franklin Farm section of Oak Hill, Fairfax County, Virginia.jpg|2025-12-12 15 23 11 An American Sycamore fruit along Willis Drive in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-platanus orientalis|Villa Sommi Picenardi, Olgiate Molgora - Parco all'inglese 03.JPG|Proteales - Platanus orientalis - 11.jpg|Platanus orientalis leaf.JPG|P1000336 Platanus orientalis (Oriental Plane) (Platanaceae).JPG
-liriodendron tulipifera|Liriodendron tulipifera (arbre) - Laeken.JPG|Rinde Tulpenbaum 5.jpg|2012-06-20 16-14-39-feuille-Tulipier de Virginie.jpg|Tulip poplar seeds-65548.jpg
-liquidambar styraciflua|2014-11-02 13 06 29 Sweet Gum during autumn along Lower Ferry Road in Ewing, New Jersey.JPG|American Sweetgum Liquidambar styraciflua Bark Horizontal.JPG|Liquidambar feuilles FR 2013.jpg|Amberboom (Liquidambar styraciflua). Detail. 31-03-2020 (d.j.b.).jpg 06.jpg
-aesculus hippocastanum|Horse-chestnut 800.jpg|Aesculus hippocastanum textura del tronco.jpg|KastanienBlatt.JPG|Aesculus hippocastanum fruit (jha).jpg
-juglans regia|Noyer centenaire en automne.JPG|Bark of Juglans regia 01.jpg|Juglans regia (English Walnut, Persian Walnut) 692-52*B (37274339280).jpg|Dió éretlen termése.JPG
-robinia pseudoacacia|Atatürk Arboretumu 05, 2025-06-13.jpg|Bagremova kora.jpg|Black Locust Leaf Close Up.jpg|Robinia pseudoacacia fruits.jpg
-ailanthus altissima|Götterbaum (Ailanthus altissima).jpg|Ailanthus altissima bark Siemianowice.jpg|Ailanthus altissima-2.jpg|2023-07-19 13 38 01 Developing Tree-of-Heaven seeds along the edge of the forest within Ann M. Banchoff Park in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-prunus avium|Frühling blühender Kirschenbaum.jpg|Gean lenticels.JPG|Prunus avium leaf.jpg|2019-05-26 16 48 45 Ripening cherries on a tree broken during a storm along a walking path in the Franklin Glen section of Chantilly, Fairfax County, Virginia.jpg
-prunus padus|Bird cherry tree 1.jpg|Prunus padus - bark (detail).jpg|Prunus padus - feuilles.jpg|Prunus padus - Tuomi - Marjoja H9255 C.jpg
-sorbus aucuparia|Rowan tree 20081002b.jpg|Lenticels on Rowan bark, Chapeltoun, North Ayrshire.jpg|2020 year. Herbarium. Sorbus aucuparia. img-005.jpg|20130921Sorbus aucuparia1.jpg
-sorbus aria|Weilburg - Tiergarten - Mehlbeere.jpg|(ms) Sorbus aria 10.jpg|Sorbus aria detalle hoja haz y envés.JPG|გოგოსა Sorbus aria.JPG
-ilex aquifolium|Tree dsc00837.jpg|GT Holly.jpg|20200318Ilex aquifolium.jpg|2023-03-01 14 43 32 English Holly leaves and fruit along Lochatong Road in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-celtis australis|Tree (34983034755).jpg|Celtis australis textura del tronco.jpg|Celtis australis leaves (upperside and underside).jpg|Южна копривка - плодове и листа 4.jpg
-trachycarpus fortunei|TrachycarpusFortunei.jpg|Trachycarpus fortunei in the garden of the Musee d'Histoire naturelle in Nimes.jpg|2025-09-20 13 47 25 New leaves on a Chinese windmill palm eight months after a severe cold spell at Erini Restaurant in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg|T. trachy.-seeds-1.jpg
-paulownia tomentosa|Paulownia tomentosa JPG2a.jpg|Paulownia tomentosa bark 1.jpg|Paulownia tomentosa (6).JPG|P.tomentosa-seed-pods-1.jpg
-magnolia grandiflora|Magnolia Grandiflora, Chelsea Physic Garden, Royal Hospital Road, London - geograph.org.uk - 5036226.jpg|HKU Campus 香港大學 tree trunk 荷花玉蘭 Magnolia grandiflora sign Lotus Flowered Magnolia Nov 2017 IX1.jpg|2021-03-11 14 27 37 Southern Magnolia leaf in a forested area within the Franklin Farm section of Oak Hill, Fairfax County, Virginia.jpg|Magnolia grandiflora fruit RHu 002.JPG
-laburnum anagyroides|Laburnum anagyroides flowering.jpg|GT Laburnum bark.jpg|Leaves4.jpg|Korina 2013-05-06 Laburnum anagyroides.jpg
-cercis siliquastrum|Cercis siliquastrum - Judas tree 01.jpg|Cercis siliquastrum bark, Varna 1.jpg|Arbre de Judée FR 2012.jpg|20151112Cercis siliquastrum4.jpg
+# key | whole tree | trunk | leaves | fruits. Each number is a page on Commons: https://commons.wikimedia.org/?curid=NUMBER
+# The first one is the main picture. An empty field is searched for automatically.
+abies alba|19997705|105340199,19999903,186124784|5971058,115944890,2333999|14687333,43309645
+picea abies|17257784|6814163,147345,42801589|68497774,68497775,68497773|25635192,18474058,18474045
+larix decidua|35465820,14621133,16084969|68506054,220175,68506055|727694,1196440|8453843,8244291,12366429
+pinus sylvestris|19946919,3587739,36099454|71792620,4242389,7745860|5761430,181987945|9090366,23203199
+pinus cembra|63559600,3108671,70383538|116966754,203554771|10878901|116906263,192592212
+pinus nigra|12899563,765798|1805113,47846597,2564843|81819245,81812975|52426772,2068729,37748460
+pseudotsuga menziesii|5069363|131643530,734804,131643469|5629433|78179203,1524849,115683235
+taxus baccata|1943848|5046591|163559698,132116046|281179,86310491,2826321
+cedrus atlantica|27692151,73681403,175642540|106089482,106089487,2439063|106089489|1958869
+cedrus deodara|193558|1684426,60966783|72059208,76545283,46386311|6773893
+sequoiadendron giganteum|26110|114234069,121421953,180962423|2494865,427697|29532100,29532097,29532098
+ginkgo biloba|151968710,142701248,16362112|10260686,1895292,3138141|17217240,16696863,31196345|11669496
+acer pseudoplatanus|2713300,191191638|1892211,3661058|192413410,192413407,10181599|27071831,32444043,31177811
+acer platanoides|14989780|89123212,100160309,1774555|4892493,127672879|1774515,2444028,4892495
+acer campestre|54611853|76345427,76345934|2837916,1327316,2041487|11365106,11365152
+acer opalus|32704145||2891096,43626937,69399066|
+acer negundo|89297290|29592764,95836588,103136353|25824292|36202771,81223799,37805631
+acer palmatum|176037976,10188906|37536956|81570305,81570303|136611727,136611647
+fagus sylvatica|1492141|35047827,11380208,24340767|168928970,106317023|26963409
+castanea sativa|312833|58233973,58233992,11650984|11632445,2655411|2968434,2968428,112365660
+quercus robur|17612118|183784602,183784604,182530712|215862,7678945,323723|23807384
+quercus petraea|2920391|692836,100390438,73350213|72092038|1196016,19410180,4683121
+quercus pubescens|59926138|86832982,86832981,193665093|79857161,193665092|64173502,117824848,112412572
+quercus rubra|398300|131272281,6910152,60569164|4349297,898145,18097957|136611638,88464347,138898803
+carpinus betulus|3674024|4551021,15335973,90159693|536334,4551012,15424354|3372334,25210360,3372336
+ostrya carpinifolia|191947922|9889100,423163|91480922|11235162,1148556,35143469
+betula pendula|171870110,85861565|38807028,106340667,130819412|45439249,33599320,45439250|28932182,10702531,41149614
+alnus glutinosa|21103166,104942898|99980759,99980764,99980760|8103353|280663,97066523
+alnus incana|9450613|116750697,38842133|2333909,10399174|2333940,2333981,116750695
+corylus avellana|6042301|177860404,3437777|51985026,27087650|9624337,45604026
+fraxinus excelsior|2666053|94262327,7849192|21005236,21005202|163972358,75304728,198719968
+fraxinus ornus|79164147|35253697|56949978,56949976,56949979|62490372,62490373,7340847
+tilia cordata|1360115|132188606|25877481,15908904|32495688,2494901
+tilia platyphyllos|40570615,41612511,40957251|90214992|90214995,41021312|1627912,7692350,4250443
+ulmus glabra|118264972|12840044,18026101|4391270,1288281,1288282|26500260,26500231,64844197
+populus nigra|150415056|31373457|28145752,28145646,32743356|77648496,77725806
+populus tremula|41252183|99982713,99982715,99982716|27291456,27291415,27439451|84392760
+populus alba|10909235|17531585,28208353,163940|163946,2494840,10909257|26662456,26151902,66806122
+salix alba|34124994|2466188,15763597,105054881|27087769,20758412,21104124|33555040,184892046
+salix caprea|2643542|31023684,1876679|2041702,6220840,6220894|102506430
+platanus hispanica|5814396|69411778,6814086,69411775|1238482|34034296,5715480,43453
+platanus occidentalis|150021500,104509567|55260086,40428649|92600160,92600159|179786675,180830561
+platanus orientalis|35817054|89468340,89468339,609731|22518408,2126673,32895038|7398552,609732,46874918
+liriodendron tulipifera|9873223,133974172|15424213,4399517,15424508|19981876|60528012,48504063
+liquidambar styraciflua|36997397,118256712,118264533|47846235,47846247,54775773|30077843,81068305,2784945|88861390,88861391,88860765
+aesculus hippocastanum|1492806|1892288,177953623,13266453|19227596|1225787,4612018
+juglans regia|2822939|65603003,65603004|84938614|5916018,7299223
+robinia pseudoacacia|167821902|60065265|44025125,45107720,91921188|5124412,209890,19862965
+ailanthus altissima|311698,20752211,20669208|177953622,18685821,70053796|4233365|134643318,136844003
+prunus avium|88338|5703649,27062900,3452016|62256458,4173610|81044106,69364939
+prunus padus|5412024,162689908|39851588,27246209|27246201,32736140|5084185
+sorbus aucuparia|5029715,126641581|180853540,7724022,25837870|105465723,105465741,81828741|33648878,20684694,33648924
+sorbus aria|2409443|116620126|45269643,33154705|23206854,37286083
+ilex aquifolium|110321|176283024,95418984,95421704|102644089,91678129,99657054|129193415
+celtis australis|59601740,112691617,100527190|1892601,28040059|68828975,23193720,27764957|28627880,28627882
+trachycarpus fortunei|187483,41080132|77171422,33419020|175319951|29632922
+paulownia tomentosa|3143311|76390815,76390865,90724720|45091074|25872180
+magnolia grandiflora|133820599,176089960,147908868|63970732|101333414,1979151,37745802|73796380,11905626
+laburnum anagyroides|139977|190821301,122849727|6827111|100037454,64598028,100037472
+cercis siliquastrum|88856206,7176053,118266304|92174034,92174035,26387797|22006624,2836058,6263875|45034945,31598562,63404
+pinus mugo|203902326,203880951,204049912||203926319,22451540|26496968
+pinus strobus|5309401,60060114,54488639|10660240,152787246,322081|67613767,67613778|5309351,666504
+pinus wallichiana|398318|119179463,145958059|76545452,762639|26497025,19839527,26497074
+pinus pinea|2387,5301388,14255|80013072,9943769|9935568,9943640|233345,114967503
+pinus halepensis|35837681,1366377,20722398|68447485,172459470||8263433,11366073,50965180
+abies nordmanniana|460626,165072179|96009503,18744913||150938866,154374331,150939414
+abies grandis|8372768,10904135|249684|6626842,733869|8371002
+abies concolor|1207914|2123339,8805560|4996647,319650|319655
+abies koreana|4036598,29575460|15483047|15483063|2276470,8935805
+picea pungens|321350,6983569|39336487|666479,321351|95144215
+picea omorika|6805197,1899000,99372010|117650048|524890|5058793,3935516
+larix kaempferi|17858242|1772172,1342180|2233583|1772173,2233571
+tsuga canadensis|116216175|47788828,152787324|97968162,109145391|103696381,47788837
+cedrus libani|3426302,158762775,17797235|76322606,156680759||10977463
+sequoia sempervirens|8001541,21358083|84431110,64950092|37320262,124011552|9545998,9546021
+metasequoia glyptostroboides|15143445,3235383|69565240,21935415|10282757,6786830,1207886|180830549,6294945,147330949
+taxodium distichum|204396,69924253|47846478|180006170,180006180,2280665|166844943,62472560
+cryptomeria japonica|3311869,351823|11923055,2247723|70628695,36653207|20644649
+cunninghamia lanceolata|120042661,24575163|77511423,3852917|71813951,71813970,768998|50721017,75623964
+cupressus sempervirens|3985036,102869,26788224|76411236,76411215,137335874|6163732,71627498|11813640
+cupressus arizonica|38529076|75629617|171428323|75629605,144664236
+chamaecyparis lawsoniana|20934572,165848642,189229600|80770799,30072744|71935887,71935918,71936033|176898344,24286711
+cupressus leylandii|4135502,18672068|9021235|6171720|51511418
+thuja plicata|10635687|129541915|4551257,2458696|4179073,4179074
+thuja occidentalis|2873137|100394290,6910042|127332,111257583|91432901,114254648,2873129
+platycladus orientalis|190937,6224619|6226610|90050895,153585189,185726780|117759101,117759104,176616
+calocedrus decurrens|20365102,24884578|5763315,91658553,1892455|8877576,200788927|22868171
+juniperus communis|1201442,3260474||19259,19260|103513388,203392551
+araucaria araucana|17028233,70557515|15823606,66423560|4262040,99838115|20899361,74121695
+sciadopitys verticillata|61034461,688106|113376404,11918643|113224349,100528544|113223414,138294223
+acer monspessulanum|21513248,151054576|105370279|2891077,2891075|6699485,2891078
+acer tataricum|91253789,15730963|31248197,29028694|91253790,29027972,29027973|15979385,91253788,9655906
+acer saccharinum|2852003,38557030|1892241|22447477,343778|1008794,81570292
+acer rubrum|36970075,2842406,81570301|37537015,1762044|19181854,81068284,67646127|47713556,1008785
+acer saccharum|154433260,2611206,1025066|37632782,3137847,3137893|39535773,83883452,29788701|136611729,1008808,140427053
+acer griseum|983168,10102237,2988653|1996014,47846613,1996016|89053773,3132848,2241354|2241357,25298046
+alnus alnobetula|10118094||29788572,2506310|1293183,10118462
+alnus cordata|24436787|4245712|459802,2992198|1589220,3289625
+betula pubescens|3674016,974919|11715206|47488927|139999502
+betula utilis|1943767,766450|75645352,61189448|61034249,97253517,60852844|
+betula nigra|2272227|46808610,48340208|1765859,60852890,60853730|
+quercus cerris|1078269|124182323,127639211|29111449,29111450,19410098|115320005,5085105,388724
+quercus ilex|62382,302447,4533331|4528499,692877|4551213,749165,749149|10581951,54618758,22942484
+quercus suber|499718,4533069,162089093|73444527,41501944|4524296,3876708|1348852,7981889
+quercus palustris|2842455,37697895|16286320|81570362,54610985|136611635,81695284
+quercus frainetto|5985818,119131620,2647832|37938488,79884232|10697624,2645087,46965504|69433559,67575995,46965483
+corylus colurna|5327826,32869633|32515377,76369773|116541058,4413730|33709051,202845733,38804714
+fraxinus angustifolia|41887207,1799859|141503007,29063133|1071829,7918378|76184928,76185171
+tilia tomentosa|2788202|76758369,76758360|32435432|31072610,5086284
+tilia europaea|133089114|10353180|2130512,78837737,32493565|7754636
+ulmus minor|18726359|30978105|1217940,19065311,20912939|32286173,31769522
+ulmus laevis|1727260,32777386|99677936,41973599|40463106,40463104,10611109|78018135,20896197
+zelkova serrata|2807311,168154842|52200130,37536985|2122962|
+populus canadensis|349234|28134532,182023226|59112625,24910638|
+salix babylonica|160932202,38088501,82593685|197043739,116900117|91921178,92118496|14766709,6227196
+salix purpurea|507852,38838963||507858,180244318|
+salix viminalis|73857181||43529753,42340364,2187222|14991068
+salix fragilis|126267273,157578669||2653825,116993298|
+salix eleagnos|116810424,18660049||15674213,1031843|
+morus alba|6175873,72341226|2170207|7084073,22049803|1181679,38747302
+morus nigra|118266062,118266063,48792862|64041889,16889128|129350019,50034676,6670907|4557910,2176935,48650481
+ficus carica|123239006|45443207|89686770|61534823,7596487,25334809
+broussonetia papyrifera|3624487|34936744,11250597|44277235,63825631,1191948|44277238,81740753
+maclura pomifera|57341437,31888932|154213391,592641,6910384|10643760,42972479|592646,10293270,10798730
+juglans nigra|220742,139038697,11076195|1073222,83175365|83175366,18373434|1073230,656839,1998707
+pterocarya fraxinifolia|3167238,256931|9888916,178839588|110898580,90918243,7857092|90918237,7923348,7094644
+carya ovata|100087158|19582178,5306408,10588886|16433634,18939444,136620889|90494304,1526491,17391304
+malus sylvestris|||105411456,105460023|42895601,11740593
+malus domestica|1710238,4376535|177406048,153935744|178839035|34566048,18558905,192820238
+pyrus communis|35678771,104914618|31229480,31147308,36611196|934561|54290715,71936141
+pyrus calleryana|8804925,114696462|114696463,70641262|91921183,3024929,17715910|136659379,65186463
+cydonia oblonga|4956278|101643231,101643234|7981088|1473812,12046057
+mespilus germanica|16121821|16121924|16121995,16013834|2553989,379146,379157
+eriobotrya japonica|3664364,11948156|145742667|71637791,71642682|42749636,112923,67801100
+sorbus torminalis|143088,431992|2837317|2314274,79448105|94540106,8719696,93311737
+sorbus domestica|40503398,16874068,11911835|4223756,33114844|86302034,86302036,86302038|1169219,1106591,69444934
+sorbus intermedia|44597065|127785133|295680,127785127|2626005,54023281,127785131
+amelanchier ovalis|48607106,32703835|||26503437,37278073,943102
+amelanchier lamarckii|3997211|27062919|85869237,85869236|203385898,2228830,901493
+crataegus monogyna|7778928|7806400|26751654,104619071|108405486,5124408,11739912
+crataegus laevigata|14282590,54715914|3437781,14282499|19437798|4744064,21198805,47262205
+prunus spinosa|721954,52927||3950679|337699,33087111,95284866
+prunus mahaleb|85143521|178839440|25683465|
+prunus cerasifera|8440153,32024537|25837874,31212995|108266062,108266067,151381755|27452831
+prunus domestica|38469502||71936060,16133434|3919550,382912
+prunus serrulata|19378062,18929682,88810517||15986607,16400149,92431654|
+prunus laurocerasus|2050212||117869350,177459,159688773|117868892
+prunus armeniaca|66982559,190903308,120500925|134809656|80531563|61516113,121041,121038
+prunus persica|71877084|25837867,6183906|71883100,71936206|110593,171432733
+prunus dulcis|271934,2279721|37939189,43085668,43085669|26749143|5267536,20369746
+prunus cerasus|91599305,6578241|59159434,59159206|10470533,37686348|29907802
+prunus serotina|84637205,26393204|20693296,7843279||905438,313940
+prunus lusitanica|||802903,802900,4731285|2152172
+aesculus carnea|125038,4523039||105571941,105571942,63176252|42043535,104905634
+koelreuteria paniculata|2101636,198561,6632604|37632306,37632303|10114610|127624201,153556102,152720919
+cotinus coggygria|25763972,75099774||118432079,1224074,7636054|24664369
+rhus typhina|11266847|30110638,1905177|1540659,45504388|174764738,170523626,233558
+gleditsia triacanthos|2358823,4882777,84938405|6854682,51036346|192738540|15946877,383352,203072793
+styphnolobium japonicum|15665226,5618874||10421510,136022,10421500|389217,30549950
+albizia julibrissin|71251566,10936641|45438744,101300513|184231684,198621665|94874710,94874711,3466579
+gymnocladus dioicus|7465737,3116925,1805264|47846382,1770835,47788840|128548861,128548860,18213920|146966506,146966507
+cercidiphyllum japonicum|15132486,5461396,276025|125493700,4042863|7318135,98691311,100074723|36923934,89921409
+laburnum alpinum|33689914,32674299|113333175,99392326|186225841,74135182,74135189|120292757,186225843
+acacia dealbata|12740595,128906216|38228826|16986046,60595557,11521990|133416228,998314
+catalpa bignonioides|91038186,5637734|4141203,73737952|4141218,10793383|16530892,90447291
+davidia involucrata|132664334,162680895,166709580|61181436,16722830,15036465|16722876,2659958,59619611|50516289,50516288
+cornus mas|59619046,295623|60851061,25042851|26198355,133361738,51547401|2491326
+cornus sanguinea||31169624,157936594|158208876,105399878,5575605|84892632,202970045,109791278
+cornus kousa|173112623|25136297,60852046|75886898,4136535|71684629
+cornus florida|1979183,102564221|106875779,2126279|19181860,1562027|181124393,379532
+nyssa sylvatica|7982465,26572130,3102799|202104784,7140284|20692740,89608284|99972877,99972878
+magnolia soulangeana|511530,1340598|3896219,64929047|10566046,81068308|8320453,136611731
+magnolia kobus|23779028,94041567||132372136,5063547|2970625,22087719
+magnolia stellata|48534193|48376061|4980685,81068345,91921181|81782885,81782880,89161211
+parrotia persica|36309337,2097539,17267463|9744709,37537000,9744713|37823425,52962942|45090567,43261052
+olea europaea|54181328,12527750|178550729,2686010|15955922,12765694,166294722|123655924,74167391
+ligustrum lucidum|38234707,195391885,862035||94454859|25294489,4574309
+syringa vulgaris|881|114944666|50267518,93977496|110464120,1380328
+osmanthus fragrans|10048701,5599066||88958981,88958982,6183847|
+laurus nobilis|6746780,180796251||70630996,4316230,4316234|15077532,8828171
+cinnamomum camphora|86359032,118266535,4933497|38233807,35892237|3303757,70606143,38233803|295101,8268284
+arbutus unedo|118266220,10121903|60400453,103471507|190993773,54956287|243429,35051384
+eucalyptus globulus|6114109,2526059|71815597,71908995,71819207|71853969,71818106|923841,24496215,38232422
+lagerstroemia indica|27872003,118283944|105466702,181098073,123079984|6150539,84532719|176878225
+punica granatum|169288464,60851314|132343542|18142152,30913051|136227,98826644,11692936
+diospyros kaki|422864,1399849,11909795||50171371,71893725,50171373|8321895,40931056
+diospyros lotus||71832755|1667421|110225357,43914409,3011969
+tamarix gallica|167009,10440941|||
+buxus sempervirens|117580406,760434|98281408,2010677|25072407,896132,25075342|7368304,16155789
+euonymus europaeus|3133098,78986764|1856550,10505446|36464763,36464762|11710072,1367406,154449359
+frangula alnus|8043951|147930025|41503278,5409679,61881168|204470216,204470221,13269683,652068
+rhamnus cathartica|7318844|610320,31772187|43626940,43626938|22254088,22749525,8144015
+hippophae rhamnoides|309280|31202869,31202809|40268383,1796464,39863460|2613475,36517130,36517170
+elaeagnus angustifolia|17191769,100034738|76677094,198537808|33860312,320566,39769101|320586,28705734,25684458
+sambucus nigra|2643905,142447739|120186015|23262304|295312,2555067,301908
+sambucus racemosa|35419133,32088436||1224090,1224091|19934852,147932181,7726359
+viburnum opulus|83541292,56145613|116710241|116710226,116710228|11455618,26728552,3721805
+viburnum lantana|32351877|122507698,90133803|69675719,59839009,99390853|27445138,27576032,27445084
+staphylea pinnata|205113|126399351|19910614,17540593,124615283|32436186,570473
+erica arborea|40067882,4521356|||
+ligustrum vulgare|48536398,1210137||19478877,31477397,97743445|29709465,31082498,8301757
+melia azedarach|193955866,3604204|486146,109784756|104532102,2144967,71936576|433737,53115658
+citrus trifoliata|178470769|157978890,157978893|157978878|176621584,178470778,44449044
+camellia japonica|10899766,134823252||133351781,71890811|166682580,36780428
+chamaerops humilis|1333755,1333756,1333764||6816519,48737075,3875156|5235235,8113204
+phoenix canariensis|837838,710642,147370455|15458510||37667392,14827055
+buddleja davidii|2448125,11001701||67765637,40212346|45855606
 """)
 
 

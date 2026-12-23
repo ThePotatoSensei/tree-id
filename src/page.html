@@ -50,7 +50,7 @@ button:disabled { opacity:.45; cursor:default; }
 .top { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; }
 
 .tabs { position:fixed; z-index:5; left:0; right:0; bottom:0; display:flex; justify-content:center; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
-.tabs a { flex:1; max-width:160px; display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 2px 7px; color:var(--soft); font-size:13px; font-weight:600; line-height:1.2; text-decoration:none; }
+.tabs a { flex:1 1 auto; max-width:130px; display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 0 7px; color:var(--soft); font-size:12.5px; letter-spacing:-.01em; font-weight:600; line-height:1.2; text-decoration:none; }
 .tabs a[aria-current] { color:var(--main); }
 .tabs svg { width:26px; height:26px; }
 
@@ -164,9 +164,46 @@ footer { margin-top:28px; }
 .ownbar { position:sticky; top:0; z-index:3; display:flex; gap:8px; align-items:center; margin:10px -16px 0; padding:calc(8px + env(safe-area-inset-top)) 16px 8px; background:var(--bg); border-bottom:1px solid var(--line); }
 .ownbar button { flex:none; width:92px; height:92px; min-height:0; padding:0; border:0; border-radius:12px; overflow:hidden; } .ownbar img { width:100%; height:100%; object-fit:cover; }
 
+/* ---- Quiz ---- */
+.quizhead { display:grid; gap:4px; margin-bottom:14px; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chips button { min-height:44px; padding:6px 15px; border:1px solid var(--line); border-radius:22px; background:var(--card); color:var(--ink); font-size:16px; font-weight:500; }
+.chips button[aria-pressed=true] { background:var(--main); border-color:var(--main); color:var(--onmain); font-weight:600; }
+.chips small { font-size:14px; opacity:.8; font-weight:500; }
+body.playing .tabs { display:none; }
+#view-play { padding-top:calc(8px + env(safe-area-inset-top)); padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+#view-play.answered { padding-bottom:calc(330px + env(safe-area-inset-bottom)); }
+.steps { height:8px; border-radius:4px; background:var(--empty); overflow:hidden; } .steps i { display:block; height:100%; background:var(--main); border-radius:4px; transition:width .25s; }
+.clock { height:4px; margin-top:4px; border-radius:2px; overflow:hidden; } .clock i { display:block; height:100%; background:var(--mid); transform-origin:left; animation:clock linear forwards; }
+@keyframes clock { to { transform:scaleX(0); } }
+.shown { position:relative; display:block; width:100%; height:min(44vh,390px); min-height:210px; margin-top:12px; padding:0; border:0; border-radius:20px; overflow:hidden; background:var(--empty); }
+.shown img { width:100%; height:100%; object-fit:cover; display:block; }
+.asked { margin:14px 0 10px; font:700 23px/1.2 var(--serif); }
+.options { display:grid; gap:8px; }
+.options button { justify-content:space-between; min-height:52px; padding:8px 16px; border:1.5px solid var(--line); background:var(--card); color:var(--ink); text-align:left; }
+.options button span { overflow-wrap:anywhere; } .options em { display:block; font:italic 15px/1.3 var(--serif); color:var(--soft); }
+.options.pics { grid-template-columns:1fr 1fr; } .options.pics button { position:relative; padding:0; aspect-ratio:1; border-width:3px; border-radius:18px; overflow:hidden; }
+.options.pics img { width:100%; height:100%; object-fit:cover; display:block; }
+.options.pics .tag { left:6px; right:6px; bottom:6px; text-align:center; line-height:1.25; padding:4px 6px; }
+.options button:disabled { opacity:1; } .options button.dim { opacity:.5; }
+.options button.yes { border-color:var(--main); background:var(--main); color:var(--onmain); } .options button.yes em { color:inherit; }
+.options button.no { border-color:var(--bad); background:var(--badbg); color:var(--bad); } .options button.no em { color:inherit; }
+.typing { display:grid; grid-template-columns:1fr auto; gap:8px; } .typing input { width:100%; min-height:52px; padding:8px 14px; font:inherit; font-size:18px; color:inherit; background:var(--card); border:1.5px solid var(--line); border-radius:12px; }
+.verdict { position:fixed; z-index:6; left:0; right:0; bottom:0; padding:16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius:22px 22px 0 0; background:var(--card); box-shadow:0 -6px 30px rgba(0,0,0,.22); }
+.verdict > div { max-width:640px; margin:0 auto; }
+.verdict strong { display:block; font:700 23px/1.2 var(--serif); } .verdict.good strong { color:var(--main); } .verdict.poor strong { color:var(--bad); }
+.verdict p { margin-top:6px; font-size:16px; line-height:1.4; }
+.verdict .acts { grid-template-columns:auto 1fr; }
+.total { margin-top:10px; font:700 64px/1 var(--serif); color:var(--main); font-variant-numeric:tabular-nums; }
+.review { display:grid; gap:8px; margin-top:20px; }
+.review button { display:grid; grid-template-columns:64px 1fr auto; gap:12px; justify-content:stretch; padding:6px 14px 6px 6px; border:1px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); text-align:left; font-weight:400; }
+.review img { width:64px; height:64px; border-radius:10px; object-fit:cover; background:var(--empty); }
+.review b { display:block; font-family:var(--serif); font-size:18px; } .review small { display:block; font-size:14px; color:var(--soft); }
+.review i { font-style:normal; font-weight:700; font-size:20px; color:var(--main); } .review i.x { color:var(--bad); }
+
 /* ---- Library, guide and settings ---- */
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-top:16px; }
-.find { position:relative; display:block; min-height:0; padding:0; border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); overflow:hidden; text-align:left; font-weight:400; }
+.find { position:relative; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:0; min-height:0; padding:0; border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); overflow:hidden; text-align:left; font-weight:400; }
 .find img,.find .blank { width:100%; aspect-ratio:1; height:auto; object-fit:cover; display:grid; background:var(--empty); }
 .find span { display:block; padding:0 12px; }
 .find .n { padding-top:9px; font:700 18px/1.2 var(--serif); overflow-wrap:anywhere; }
@@ -252,7 +289,12 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
   <input type="search" id="search" data-hint="search" autocomplete="off">
   <div class="filters" id="filters"></div>
   <div id="trees"></div>
+  <p class="soft" style="margin-top:20px" data-t="nevereat"></p>
 </main>
+
+<main id="view-quiz" hidden></main>
+<main id="view-play" hidden></main>
+<main id="view-score" hidden></main>
 
 <main id="view-settings" hidden>
   <h1 data-t="settings" tabindex="-1"></h1>
@@ -288,6 +330,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
   <a href="#home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-8M12 16l-4-3.5M12 14.500l3.500-3"/><path d="M12 3a5 5 0 0 0-4.700 3.300A4.500 4.500 0 0 0 7.500 15h9a4.500 4.500 0 0 0 .2-8.700A5 5 0 0 0 12 3z"/></svg><span data-t="identify"></span></a>
   <a href="#library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="4" width="7" height="7" rx="1.500"/><rect x="13.500" y="4" width="7" height="7" rx="1.500"/><rect x="3.500" y="14" width="7" height="6.500" rx="1.500"/><rect x="13.500" y="14" width="7" height="6.500" rx="1.500"/></svg><span data-t="library"></span></a>
   <a href="#guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.500C10 5 7 4.500 3.500 4.800v13.400c3.500-.3 6.500.2 8.500 1.700 2-1.500 5-2 8.500-1.700V4.800C17 4.500 14 5 12 6.500zM12 6.500v13.400"/></svg><span data-t="guide"></span></a>
+  <a href="#quiz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.500a8 8 0 0 1-11.600 7.100L4 20l1.400-4.400A8 8 0 1 1 20 11.500z"/><path d="M9.700 9.600a2.400 2.400 0 1 1 3.400 2.200c-.8.4-1.100.8-1.100 1.500M12 15.800v.1"/></svg><span data-t="quiz"></span></a>
   <a href="#settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg><span data-t="settings"></span></a>
 </nav>
 
@@ -305,7 +348,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
 let T = TEXT[prefs.lang] || TEXT.en;
 const explain = code => T.errors[code] || (/^http \d+$/.test(code) ? T.httperror(code.slice(5)) : T.errors.request);
 const MAX_BASE64 = 1390124;        // largest photo the services accept
-const RESULT = 2;                  // saved results of an older kind are counted again
+const RESULT = 3;                  // saved results of an older kind are counted again
 const SLOTS = ["tree", "leaf", "bark", "fruit"];
 const CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.700-2.500h6.600L17 8h3a1 1 0 0 1 1 1v9.500a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.600"/></svg>`;
 const $ = id => document.getElementById(id);
@@ -332,7 +375,7 @@ function loadGuide() {
   return guideLoad ||= fetch("/guide").then(r => r.ok ? r.json() : Promise.reject()).then(list => {
     for (const t of list) G.set(t.key, t);
     // The very first visitor may be faster than the pictures.
-    if (list.filter(t => t.photos.tree).length < 50) setTimeout(() => { guideLoad = null; }, 20000);
+    if (list.filter(t => (t.photos.leaf || []).length).length < list.length * .8) setTimeout(() => { guideLoad = null; }, 20000);
   }).catch(() => { guideLoad = null; });
 }
 const guideOf = tree => G.get(tree.guide) || [...G.values()].find(g => g.name === tree.name);
@@ -725,7 +768,7 @@ function card(tree, entry, i) {
     const mine = button("", "mine", () => choose(entry, entry.chosen === tree.name ? null : tree.name));
     marks.push(() => {
       const yes = entry.chosen === tree.name;
-      mine.textContent = yes ? "✓ " + T.ismine : T.mine; mine.setAttribute("aria-pressed", yes);
+      mine.textContent = yes ? "✓ " + T.ismine : T.itsmine; mine.setAttribute("aria-pressed", yes);
     });
     acts.append(mine);
     if (rival) acts.append(button(T.compare, null, () => compare(tree, rival, entry))); else acts.classList.add("one");
@@ -812,16 +855,16 @@ function fit() { if (deck && cards[active] && cards[active].box.offsetHeight) de
 new ResizeObserver(fit).observe(document.body);
 
 // ---- A tree of the guide ----
-let opened = null;                 // its key
+let opened = null, cameFrom = "guide";      // its key, and the page to go back to
 async function drawTree() {
   await loadGuide();
   const g = G.get(opened), box = $("view-tree");
   if (!g) return go("guide");
   const top = el("div", null, "top");
-  top.append(button("‹ " + T.guide, "quiet", () => go("guide")));
+  top.append(button("‹ " + (cameFrom === "guide" ? T.guide : T.back), "quiet", () => cameFrom === "guide" ? go("guide") : history.back()));
   drawDeck(box, [asTree(g)], null, top);
   let finds = [];
-  try { finds = (await store.list()).filter(f => chosenTree(f).name === g.name); } catch {}
+  try { finds = (await store.list()).filter(f => canon(chosenTree(f)) === g.name); } catch {}
   if (finds.length && deck.parentNode === box) {
     const own = el("section"), row = el("div", null, "row");
     row.append(...finds.map(f => findButton(f)));
@@ -898,7 +941,8 @@ const chosenTree = e => {
   const g = [...G.values()].find(x => x.name === e.chosen);
   return e.result.trees.find(t => t.name === e.chosen) || (g ? asTree(g) : { name: e.chosen, common: [], photos: {} });
 };
-const settled = e => e.chosen || e.result.verdict === "sure" ? chosenTree(e).name : null;
+const canon = tree => { const g = guideOf(tree); return g ? g.name : tree.name; };      // one name for all synonyms
+const settled = e => e.chosen || e.result.verdict === "sure" ? canon(chosenTree(e)) : null;
 
 async function smaller(url, longest, square) {
   const img = new Image();
@@ -969,7 +1013,7 @@ async function drawLibrary() {
   grid.append(...finds.map(f => findButton(f, true)));
   const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
   const iphone = "standalone" in navigator && !standalone;
-  box.replaceChildren(...[el("p", T.counts(finds.length, new Set(finds.map(f => chosenTree(f).name)).size), "soft"), iphone && el("p", T.safari, "soft"), grid].filter(Boolean));
+  box.replaceChildren(...[el("p", T.counts(finds.length, new Set(finds.map(f => canon(chosenTree(f)))).size), "soft"), iphone && el("p", T.safari, "soft"), grid].filter(Boolean));
 }
 
 // ---- Guide ----
@@ -982,17 +1026,17 @@ async function drawGuide() {
   let finds = [];
   try { finds = await store.list(); } catch {}
   const found = new Set(finds.map(settled).filter(Boolean)), all = [...G.values()];
-  $("guidetext").textContent = picking ? T.pickother : T.guide2(all.filter(g => found.has(g.name)).length);
-  $("filters").replaceChildren(...["all", "broad", "conifer", "native", "found"].map(f => { const b = button(T[f], null, () => { filter = f; drawGuide(); }); b.setAttribute("aria-pressed", f === filter); return b; }));
+  $("guidetext").textContent = picking ? T.pickother : T.guide2(all.length, all.filter(g => found.has(g.name)).length);
+  $("filters").replaceChildren(...["all", "broad", "conifer", "native", "small", "poisonous", "found"].map(f => { const b = button(T[f], null, () => { filter = f; drawGuide(); }); b.setAttribute("aria-pressed", f === filter); return b; }));
   const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), words = plain($("search").value.trim());
-  const fits = g => ({ all: true, broad: g.kind !== "conifer", conifer: g.kind === "conifer", native: "NS".includes(g.origin) && g.origin, found: found.has(g.name) })[filter]
+  const fits = g => ({ all: true, broad: g.kind !== "conifer", conifer: g.kind === "conifer", native: g.origin && "NS".includes(g.origin), small: g.height[g.height.length - 1] <= 8, poisonous: g.poison > 0, found: found.has(g.name) })[filter]
     && plain([g.name, ...Object.values(g.names)].join(" ")).includes(words);
   const list = all.filter(fits).sort((a, b) => a.names[prefs.lang].localeCompare(b.names[prefs.lang], prefs.lang)), grid = el("div", null, "grid");
   grid.append(...list.map(g => {
     const b = button(null, "find", () => {
       if (picking) { const e = picking; picking = null; choose(e, g.name); current = e; go("result"); toast(T.ismine + ": " + g.names[prefs.lang]); }
-      else { opened = g.key; go("tree"); }
-    }), first = g.photos.leaf && g.photos.leaf[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
+      else { opened = g.key; cameFrom = "guide"; go("tree"); }
+    }), first = ["leaf", "tree", "fruit", "bark"].flatMap(p => g.photos[p] || [])[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
     if (first) { img.alt = ""; img.loading = "lazy"; load(img, first, "small"); }
     b.append(img, el("span", g.names[prefs.lang], "n"), el("span", g.name, "d latin"));
     if (found.has(g.name)) b.append(el("span", "✓", "ok"));
@@ -1001,6 +1045,246 @@ async function drawGuide() {
   box.replaceChildren(list.length ? grid : el("p", T.nothing, "soft"));
 }
 $("search").oninput = () => drawGuide();
+
+// ---- Quiz ----
+const PARTS = ["leaf", "bark", "fruit", "tree"];
+const rules = Object.assign({ parts: PARTS.slice(), pool: "common", kind: "toname", level: "medium", choices: 4, length: 10, naming: "everyday", time: 0 }, prefs.quiz);
+let learned = { trees: {}, best: 0 };          // key: [right, wrong, right in a row]
+try { learned = Object.assign(learned, JSON.parse(localStorage.getItem("treeid-quiz"))); } catch {}
+const remember = () => { try { localStorage.setItem("treeid-quiz", JSON.stringify(learned)); } catch {} };
+let game = null, clock = 0;
+const random = list => list[Math.floor(Math.random() * list.length)];
+const shuffle = list => { list = list.slice(); for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
+const partsOf = g => rules.parts.filter(p => g.photos[p] && g.photos[p].length);
+
+function poolOf(name, found) {
+  return [...G.values()].filter(g => partsOf(g).length && ({ all: true, common: g.common, native: g.origin && "NS".includes(g.origin), broad: g.kind !== "conifer", conifer: g.kind === "conifer",
+    mine: found.has(g.name), missed: (learned.trees[g.key] || [0, 0, 1])[2] === 0 })[name]);
+}
+let foundTrees = new Set();
+async function drawQuiz() {
+  const box = $("view-quiz");
+  if (!G.size) box.replaceChildren(el("h1", T.quiz), el("p", T.loading, "soft"));
+  await loadGuide(); await updated;
+  if (!G.size) return box.replaceChildren(el("h1", T.quiz), el("p", T.noguide, "soft"));
+  try { foundTrees = new Set((await store.list()).map(settled).filter(Boolean)); } catch {}
+  const known = Object.values(learned.trees).filter(x => x[2] >= 2).length, missed = poolOf("missed", foundTrees).length;
+  const head = el("div", null, "quizhead"), title = el("h1", T.quiz);
+  title.tabIndex = -1;
+  head.append(title, el("p", T.quiz1 + (Object.keys(learned.trees).length ? " " + T.known(known, G.size) + (learned.best > 1 ? " " + T.streak(learned.best) : "") : ""), "soft"));
+  const start = button(T.start, "solid wide", () => begin()), parts = [head, start];
+  if (missed) parts.push(button(T.practise + " (" + missed + ")", "wide", () => begin(poolOf("missed", foundTrees))));
+  const save = change => { Object.assign(rules, change); keep({ quiz: { ...rules } }); drawQuiz(); };
+  const group = (label, items, on, press, extra) => {
+    const set = el("fieldset"), chips = el("div", null, "chips");
+    chips.append(...items.map(([value, text]) => {
+      const b = button(text, null, () => press(value));
+      if (extra) { const n = extra(value); b.append(el("small", String(n))); b.disabled = !n && !on(value); }
+      b.setAttribute("aria-pressed", on(value));
+      return b;
+    }));
+    set.append(el("legend", label), chips);
+    parts.push(set);
+  };
+  const one = (label, key, items, extra) => group(label, items, v => rules[key] === v, v => save({ [key]: v }), extra);
+  group(T.showme, PARTS.map(p => [p, T[p]]), p => rules.parts.includes(p), p => {
+    const next = rules.parts.includes(p) ? rules.parts.filter(x => x !== p) : [...rules.parts, p];
+    if (next.length) save({ parts: next }); else toast(T.oneleast);
+  });
+  one(T.which, "pool", ["common", "all", "native", "broad", "conifer", "mine", "missed"].map(p => [p, T[p]]), p => poolOf(p, foundTrees).length);
+  one(T.kind, "kind", ["toname", "topicture", "totype", "mixed"].map(k => [k, T[k]]));
+  if (rules.kind !== "totype") {
+    one(T.level, "level", ["easy", "medium", "hard"].map(l => [l, T[l]]));
+    one(T.choices, "choices", [2, 3, 4, 6].map(n => [n, String(n)]));
+  }
+  one(T.length, "length", [5, 10, 20, 0].map(n => [n, n ? String(n) : T.endless]));
+  one(T.time, "time", [0, 20, 10, 5].map(n => [n, n ? T.seconds(n) : T.notime]));
+  one(T.naming, "naming", ["everyday", "latin", "bothnames"].map(n => [n, T[n]]));
+  if (Object.keys(learned.trees).length) parts.push(button(T.reset, "wide quiet", () => { if (confirm(T.resetsure)) { learned = { trees: {}, best: 0 }; remember(); drawQuiz(); } }));
+  box.replaceChildren(...parts);
+}
+
+function begin(trees) {
+  const mistakes = trees || rules.pool === "missed";
+  trees = trees || poolOf(rules.pool, foundTrees);
+  if (!trees.length) return toast(T.toofew);
+  game = { trees, log: [], run: 0, used: new Set(), length: mistakes ? Math.min(trees.length, rules.length || 20) : rules.length };
+  game.now = question(); game.after = question();
+  go("play");
+}
+// Trees you got wrong come back more often, those you know less often.
+function question() {
+  let left = game.trees.filter(g => !game.used.has(g.key));
+  if (!left.length) { game.used.clear(); left = game.trees.filter(g => !game.now || g !== game.now.tree || game.trees.length === 1); }
+  const weight = g => { const x = learned.trees[g.key]; return !x ? 1.5 : x[2] === 0 ? 4 : x[2] === 1 ? 1.5 : .5; };
+  let at = Math.random() * left.reduce((sum, g) => sum + weight(g), 0), tree = left[left.length - 1];
+  for (const g of left) if ((at -= weight(g)) <= 0) { tree = g; break; }
+  game.used.add(tree.key);
+  const part = random(partsOf(tree)), photo = random(tree.photos[part]), kind = rules.kind === "mixed" ? random(["toname", "toname", "topicture"]) : rules.kind;
+  const q = { tree, part, photo, kind, start: 0 };
+  if (kind !== "totype") {
+    q.options = shuffle([tree, ...others(tree, part, rules.choices - 1)]);
+    q.photos = q.options.map(g => g === tree ? photo : random(g.photos[part]));
+  }
+  if (kind === "topicture") q.photos.forEach(p => { new Image().src = p.small; }); else { const img = new Image(); img.referrerPolicy = "no-referrer"; img.src = photo.medium; }
+  return q;
+}
+const genusOf = g => g.key.split(" ")[0];
+function others(tree, part, count) {
+  const usable = list => list.filter(g => g !== tree && g.photos[part] && g.photos[part].length);
+  let near = usable(game.trees);
+  if (near.length < count + 2) near = usable([...G.values()]);
+  const close = g => {
+    if (rules.level === "easy") return (genusOf(g) !== genusOf(tree) ? 10 : 0) + Math.random() * 9;
+    const kin = g.like === tree.key || tree.like === g.key, two = (G.get(tree.like) || {}).like === g.key || (G.get(g.like) || {}).like === tree.key || (g.like && g.like === tree.like);
+    const alike = (kin ? 8 : 0) + (genusOf(g) === genusOf(tree) ? 7 : 0) + (two ? 5 : 0) + (g.kind === tree.kind ? 4 : 0);
+    return rules.level === "hard" ? alike + Math.random() * 2 : (g.kind === tree.kind ? 10 : 0) + (alike > 4 ? -3 : 0) + Math.random() * 9;
+  };
+  if (rules.level === "hard") near = usable([...G.values()]).filter(g => game.trees.includes(g) || g.common || genusOf(g) === genusOf(tree));
+  return near.map(g => [close(g), g]).sort((a, b) => b[0] - a[0]).slice(0, count).map(x => x[1]);
+}
+const label = g => rules.naming === "latin" ? g.name : g.names[prefs.lang];
+const plainPhoto = (p, answered) => answered ? p : { ...p, page: "" };      // the page's address holds the name
+
+function drawPlay() {
+  const q = game.now, box = $("view-play"), number = game.log.length + (q.answer ? 0 : 1), top = el("div", null, "top"), steps = el("div", null, "steps"), done = el("i");
+  top.append(button("‹ " + T.stop, "quiet", () => { clearTimeout(clock); if (game.log.length) go("score"); else go("quiz"); }),
+    el("span", (game.length ? number + T.of + game.length : String(number)) + (game.run > 1 ? " · " + T.run(game.run) : ""), "soft"));
+  done.style.width = (game.length ? (number - 1 + (q.answer ? 1 : 0)) / game.length * 100 : 100) + "%";
+  steps.append(done);
+  const parts = [top, steps], unusable = () => { if (game.now === q && !q.answer) { game.now = game.after; game.after = question(); drawPlay(); } };
+  if (rules.time) {
+    const c = el("div", null, "clock"), bar = el("i"), passed = q.start ? (Date.now() - q.start) / 1000 : 0;
+    if (!q.answer) { q.start ||= Date.now(); bar.style.animationDuration = rules.time + "s"; bar.style.animationDelay = -passed + "s"; clock = setTimeout(() => answer(null, true), Math.max(0, rules.time - passed) * 1000); c.append(bar); }
+    parts.push(c);
+  }
+  if (q.kind === "topicture") {
+    parts.push(el("h1", T.askwhich(label(q.tree)), "asked"));
+    const grid = el("div", null, "options pics");
+    grid.append(...q.options.map((g, i) => {
+      const b = button(null, null, () => answer(g)), img = el("img");
+      img.alt = T[q.part] + " " + (i + 1); load(img, q.photos[i], "small", unusable);
+      b.append(img);
+      mark(b, g, q);
+      if (q.answer) b.append(el("span", label(g), "tag"));
+      return b;
+    }));
+    parts.push(grid);
+  } else {
+    const shot = button(null, "shown", () => view(T[q.part], [plainPhoto(q.photo, q.answer)])), img = el("img");
+    img.alt = T[q.part]; load(img, q.photo, "medium", unusable);
+    shot.append(img, el("span", T[q.part], "tag"));
+    parts.push(shot, el("h1", T.ask, "asked"));
+    if (q.kind === "totype") parts.push(typing(q));
+    else {
+      const list = el("div", null, "options");
+      list.append(...q.options.map(g => {
+        const b = button(null, null, () => answer(g)), text = el("span", label(g));
+        if (rules.naming === "bothnames") text.append(el("em", g.name));
+        b.append(text); mark(b, g, q);
+        if (q.answer && (g === q.tree || g === q.answer.pick)) b.append(el("span", g === q.tree ? "✓" : "✗"));
+        return b;
+      }));
+      parts.push(list);
+    }
+  }
+  if (q.answer) parts.push(verdict(q));
+  box.classList.toggle("answered", !!q.answer);
+  box.replaceChildren(...parts);
+  if (q.answer) box.querySelector(".verdict .solid").focus({ preventScroll: true });
+}
+function mark(b, g, q) {
+  if (!q.answer) return;
+  b.disabled = true;
+  b.classList.add(g === q.tree ? "yes" : g === q.answer.pick ? "no" : "dim");
+}
+function typing(q) {
+  const form = el("form", null, "typing"), input = el("input"), hint = el("p", "", "soft"), skip = button(T.dontknow, "quiet", () => answer(null)), wrap = el("div");
+  input.type = "text"; input.placeholder = T.typehere; input.setAttribute("aria-label", T.typehere); input.autocomplete = "off"; input.autocapitalize = "none"; input.spellcheck = false;
+  if (q.answer) { input.value = q.answer.typed || ""; input.disabled = true; }
+  const send = el("button", T.check, "solid"); send.type = "submit"; send.disabled = !!q.answer;
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    const result = judgeText(input.value, q.tree);
+    if (result === "genus" && !q.hinted) { q.hinted = true; hint.textContent = T.genusonly; input.select(); return; }
+    answer(result === "right" ? q.tree : null, false, input.value.trim());
+  };
+  form.append(input, send); wrap.append(form, hint);
+  if (!q.answer) { wrap.append(skip); if (desk) setTimeout(() => input.focus(), 50); }
+  return wrap;
+}
+const simple = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z ]/g, " ").replace(/\b(x|the|a|an|un|uno|una|il|lo|la|l|i|gli|le)\b/g, " ").replace(/\s+/g, " ").trim();
+function distance(a, b) {
+  let row = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) { let last = row[0]; row[0] = i; for (let j = 1; j <= b.length; j++) { const keepIt = row[j]; row[j] = Math.min(row[j] + 1, row[j - 1] + 1, last + (a[i - 1] === b[j - 1] ? 0 : 1)); last = keepIt; } }
+  return row[b.length];
+}
+// Small typing mistakes are fine, unless they make the name of another tree.
+function judgeText(typed, tree) {
+  const said = simple(typed), names = g => [g.name, ...Object.values(g.names)].map(simple);
+  const fits = g => Math.min(...names(g).map(n => distance(said, n) - Math.floor(n.length / 6))) ;
+  if (names(tree).includes(said)) return "right";
+  const exact = [...G.values()].find(g => names(g).includes(said));
+  if (!exact && fits(tree) <= 0) return "right";
+  const group = [genusOf(tree), simple(T.genera[genusOf(tree)] || "")];
+  return (exact && genusOf(exact) === genusOf(tree)) || group.some(n => n && distance(said, n) <= Math.floor(n.length / 6)) ? "genus" : "wrong";
+}
+
+function answer(pick, late, typed) {
+  const q = game && game.now;
+  if (!q || q.answer || $("view-play").hidden) return;
+  clearTimeout(clock);
+  const right = pick === q.tree;
+  q.answer = { pick, late, typed, right };
+  game.log.push(q);
+  game.run = right ? game.run + 1 : 0;
+  const x = learned.trees[q.tree.key] ||= [0, 0, 0];
+  x[right ? 0 : 1]++; x[2] = right ? x[2] + 1 : 0;
+  learned.best = Math.max(learned.best, game.run);
+  remember();
+  drawPlay();
+}
+function verdict(q) {
+  const { pick, late, right } = q.answer, box = el("div", null, "verdict " + (right ? "good" : "poor")), inner = el("div"), last = game.length && game.log.length >= game.length;
+  box.setAttribute("role", "status");
+  const say = (g, named) => { const p = el("p"); p.append(named ? el("b", label(g) + ". ") : "", T[q.part] + ": " + (q.part === "tree" ? T.metres(...g.height) + ". " + g[prefs.lang].tip : g[prefs.lang][q.part]) + "."); return p; };
+  inner.append(el("strong", right ? q.praise ||= random(T.right) : (late ? T.late : T.wrong) + ": " + label(q.tree)), say(q.tree, right));
+  if (pick && !right) inner.append(say(pick, true));
+  const acts = el("div", null, "acts");
+  acts.append(button(T.openpage, null, () => { opened = q.tree.key; cameFrom = "quiz"; go("tree"); }), button(last ? T.finish : T.next, "solid", advance));
+  inner.append(acts); box.append(inner);
+  return box;
+}
+function advance() {
+  if (game.length && game.log.length >= game.length) return go("score");
+  game.now = game.after; game.after = question();
+  drawPlay(); scrollTo(0, 0);
+}
+addEventListener("keydown", e => {
+  if ($("view-play").hidden || $("viewer").open || e.target.tagName === "INPUT" || !game || !game.now) return;
+  const n = Number(e.key), q = game.now;
+  if (!q.answer && q.options && n >= 1 && n <= q.options.length) answer(q.options[n - 1]);
+});
+
+function drawScore() {
+  const box = $("view-score"), all = game.log.length, right = game.log.filter(q => q.answer.right).length, title = el("h1", T.score), wrong = [...new Set(game.log.filter(q => !q.answer.right).map(q => q.tree))];
+  title.tabIndex = -1;
+  const share = right / all, parts = [title, el("p", right + T.of + all, "total"), el("p", T.scores5[share === 1 ? 4 : share >= .8 ? 3 : share >= .5 ? 2 : share >= .25 ? 1 : 0], "soft")];
+  if (wrong.length) parts.push(button(T.practise + " (" + wrong.length + ")", "solid wide", () => begin(wrong)));
+  parts.push(button(T.again, (wrong.length ? "" : "solid ") + "wide", () => begin()), button(T.change, "wide quiet", () => go("quiz")));
+  const list = el("div", null, "review");
+  list.append(...game.log.map(q => {
+    const b = button(null, null, () => { opened = q.tree.key; cameFrom = "score"; go("tree"); }), img = el("img"), text = el("span");
+    img.alt = ""; load(img, q.photo, "small");
+    text.append(el("b", label(q.tree)));
+    if (!q.answer.right) text.append(el("small", q.answer.pick ? "✗ " + label(q.answer.pick) : q.answer.typed ? "✗ " + q.answer.typed : q.answer.late ? T.late.split(".")[0] : T.dontknow));
+    b.append(img, text, el("i", q.answer.right ? "✓" : "✗", q.answer.right ? "" : "x"));
+    return b;
+  }));
+  parts.push(list);
+  box.replaceChildren(...parts);
+}
 
 // ---- Large photo ----
 let gallery = [], index = 0;
@@ -1021,20 +1305,23 @@ $("vclose").onclick = () => $("viewer").close();
 $("viewer").onclose = () => { $("vimg").turn = null; $("vimg").removeAttribute("src"); };
 
 // ---- Moving between the pages ----
-const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "settings"], places = {};
+const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "quiz", "play", "score", "settings"], places = {};
 let shown = "";
 function go(name) { if (location.hash === "#" + name) route(); else location.hash = name; }
 function route() {
   let name = location.hash.slice(1);
   if (!VIEWS.includes(name) || (name === "result" && !current) || (name === "compare" && !duel) || (name === "tree" && !opened)) name = "home";
+  if ((name === "play" && !(game && game.now)) || (name === "score" && !(game && game.log.length))) name = "quiz";
   if ($("viewer").open) $("viewer").close();
   if (shown) places[shown] = scrollY;
   const same = name === shown;
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
   if (name !== "guide") picking = null;
-  const tab = name === "result" || name === "compare" ? (current && !current.opened ? "home" : current ? "library" : "guide") : name === "tree" ? "guide" : name;
+  document.body.classList.toggle("playing", name === "play");
+  clearTimeout(clock);
+  const tab = name === "result" || name === "compare" ? (current && !current.opened ? "home" : current ? "library" : "guide") : name === "tree" ? (cameFrom === "guide" ? "guide" : "quiz") : name === "play" || name === "score" ? "quiz" : name;
   document.querySelectorAll(".tabs a").forEach(a => a.hash === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, settings: drawNumbers })[name]();
+  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
   if (!same) {
     scrollTo(0, 0);
     // Back to a list: to where it was left.
@@ -1065,12 +1352,13 @@ async function drawNumbers() {
   try { finds = await store.list(); } catch {}
   $("saved").textContent = finds.length;
   $("wipe").hidden = !finds.length;
-  const sure = finds.filter(f => f.chosen), box = $("accuracy"), top = list => list && list[0] && list[0].name;
+  await loadGuide();
+  const sure = finds.filter(f => f.chosen), box = $("accuracy"), top = list => list && list[0] && canon(list[0]);
   $("accuracytext").textContent = sure.length ? T.accuracy2 : T.accuracy0;
   $("copybox").hidden = !sure.length;
   box.replaceChildren();
   if (sure.length) for (const [name, pick] of [[T.together, r => top(r.trees)], ["Pl@ntNet", r => top(r.plantnet_top)], ["FlorID", r => top(r.florid_top)]])
-    box.append(el("dt", name), el("dd", T.outof(sure.filter(f => pick(f.result) === f.chosen).length, sure.length)));
+    box.append(el("dt", name), el("dd", T.outof(sure.filter(f => pick(f.result) === canon(chosenTree(f))).length, sure.length)));
 }
 $("copy").onclick = async () => {
   const brief = list => (list || []).map(x => [x.name, x.score]);

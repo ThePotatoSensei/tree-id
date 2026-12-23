@@ -1,62 +1,210 @@
 # Pictures from Wikimedia Commons, chosen by hand: one tree per line, fields separated by |
-# key | whole tree | trunk | leaves | fruits. An empty field is searched for automatically.
-abies alba|Abies alba Wisła 1.jpg|Abies alba bark TK 2021-05-15 1.jpg|Abies alba foliage.jpg|Abies alba P26.jpg
-picea abies|Kuusk Keila-Paldiski rdt ääres.jpg|Norway Spruce bark detail.jpg|Needles of European spruce (Picea Abies), Vollersroda, Thuringia, Germany 01.jpg|Epicéa Cônes&branches FR.jpg
-larix decidua|L'A de Bran, (1798 m) Val d'Anniviers. Europese larix (Larix decidua) 01.JPG|Bark of the European Larch (Larix decidua), Weimar, Germany, March 24th 2018 01.jpg|Larix decidua-Nadelansatz.jpg|Larix decidua cone Embrun.jpg
-pinus sylvestris|Skuleskogen pine.jpg|Bark of pine.jpg|Close-up of pine-needle 85.JPG|Pine cones - Scots Pine.jpg
-pinus cembra|Tubla sun Juac cun Odles y Stevia Gherdëina.jpg|Swiss stone pine (pinus cembra) bark.jpg|Pinus cembra leaves.jpg|Pinus cembra - cone 2nd year RHu.JPG
-pinus nigra|Pine Trees on the Staffordshire Way, near Wrottesley Hall - geograph.org.uk - 384159.jpg|Austrian Pine Pinus nigra Bark Closeup 2000px.jpg|Atlas roslin pl Sosna czarna 5400 8396.jpg|Pinus nigra (European Black Pine) cone - Flickr - S. Rae.jpg
-pseudotsuga menziesii|Pseudotsuga menziesii glauca tree Marki.JPG|Trunk 3449.jpg|Nadelbaum030.JPG|Douglas fir cone.jpg
-taxus baccata|Taxus baccata01 by Line1.jpg|Cisy12(js).jpg|Taxus baccata brown leaves.jpg|Lumbar plant taxus arillus.jpg
-cedrus atlantica|Cedrus atlantica (champion tree) - Longwood Gardens - DSC00793.JPG|Cedrus libani subsp. atlantica Cedr atlaski 2019-08-03 03.jpg|Cedrus libani subsp. atlantica Cedr atlaski 2019-08-03 05.jpg|Cedrus libani ssp. atlantica 'Glauca' cone 02 by Line1.jpg
-cedrus deodara|Cedrus deodara by Fanghong.jpg|Cedrus deodara1.jpg|Cedrus deodara, Cambridge - 2.jpg|Cedar cones.jpg
-sequoiadendron giganteum|Sequoiadendron giganteum at Kenilworth Castle.jpg|Borke-mammutbaum.jpeg|Daniel Fuchs.CC-BY-SA.Sequoiadendron giganteum.jpg|Redwood cone.JPG
-ginkgo biloba|A ginkgo tree - geograph.org.uk - 6629928.jpg|Ginkgo biloba 002.JPG|Feuilles de Gingko Biloba.jpg|Ginkgo biloba 007.jpg
-acer pseudoplatanus|Acer pseudoplatanus 005.jpg|Acer pseudoplatanus textura del tronco.jpg|20260517 Pediaspis aceris 01.jpg|20130702Acer pseudoplatanus3.jpg
-acer platanoides|Acer platanoides Marki 2.JPG|Acer platanoides bark Bgd.jpg|Acer platanoides scanned leaf.jpg|Acer platanoides fruit kz.jpg
-acer campestre|Famous tree Cerhenická babyka (Acer campestre) near Park Květoslavy Šátkové in Cerhenice, Kolín District.jpg|Acer campestre bark 1.jpg|Acer campestre leaf 03 by Line1.JPG|Acer campestre 01 by-dpc.jpg
-acer opalus|Châlons - petit jard (39).JPG||Acer opalus leaf 01 by Line1.JPG|
-acer negundo|Acer negundo 44809168.jpg|Old Acer negundo bark BG.jpg|20130428Acer negundo1.jpg|Ясенолистен явор - крилатки.JPG
-acer palmatum|Spetchley Park, Japanese maple tree 'Acer palmatum' - geograph.org.uk - 8115493.jpg|Japanese Maple Acer palmatum (2012-055-A) Trunk Bark.JPG|2019-04-25 09 32 17 New spring leaves on a green-leaf Japanese Maple along Ladybank Lane in the Chantilly Highlands section of Oak Hill, Fairfax County, Virginia.jpg|2023-08-29 10 46 09 Immature fruit on a red-leaved Japanese Maple along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-fagus sylvatica|Surnenapoliana.jpg|Burrs on beech tree bark, Kingencleugh.JPG|20250630 beech hedge Panewniki Katowice Fagus sylvatica leaves.jpg|Fagus sylvatica - fruits and leaves.jpg
-castanea sativa|Edelkastanie (Castanea sativa) 1.jpg|Burghley House Park Mature Castanea sativa bark.jpg|Castanea sativa 0007.JPG|2007-09-02Castanea sativa06.jpg
-quercus robur|Cheviot Edward VII Coronation Oak.JPG|Efremov Grove - 2026 - Oak bark.jpg|Zomereik blad Quercus robur.jpg|Eichel der Stieleiche, Acorns of Quercus robur 1.JPG
-quercus petraea|Quercus petraea 06.jpg|Quercus petraea tronc.jpg|Quercus petraea in Christchurch Botanic Gardens 02.jpg|Quercus petraea 02.jpg
-quercus pubescens|Roverella di Carassai Albero monumentale delle Marche.jpg|Quercus pubescens sl32.jpg|Космат дъб – листа.jpg|Flora della Sardegna 003 (14).jpg
-quercus rubra|Quercus rubra @ Tortworth Court.jpg|Quercia rossa corteccia.jpg|Quercus rubra 2008 07 06 (2).JPG|2023-08-29 09 33 13 Immature acorns on a Red Oak along Willis Drive in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-carpinus betulus|Carpinus betulus - Hunsrück 001.jpg|Carpinus betulus trunk 01 by Line1.jpg|Hainbuche-Trieb 17-04-2005.jpg|Carpinus betulus 04 ies.jpg
-ostrya carpinifolia|Bornhövedstraße 78, Schwerin - Hopfenbuche (2026-05-13).jpg|Rombergpark-100330-11372-Ostrya-carpinifolia.jpg|Baden-Baden-Ostrya carpinifolia-24-Hopfenbuche-Blatt-2020-gje.jpg|Carpino nero particolare frutti.jpg
-betula pendula|Haltern am See, Westruper Heide, Solitärbaum -- 2025 -- 8748.jpg|Baumrinde Birke.jpg|Betula pendula (14).JPG|Puszcza Notecka, okolice Drewnianej Górki (5).JPG
-alnus glutinosa|20120904Alnus glutinosa01.jpg|Ruhland, Gartenanlage Hundemeile, Schwarzerle am Schwarzwasser-Ufer, Rinde, Winter, 03.jpg|Alnus glutinosa 20091015.jpg|Alnus glutinosa 051.jpg
-alnus incana|Alnus incana 10052009mr.jpg|(ms) Alnus incana 9.jpg|Alnus incana 010701.jpg|Alnus incana 010702.jpg
-corylus avellana|Corylus avellana shrub.jpg|Corylus avellana bark Siemianowice.jpg|20160928Corylus avellana1.jpg|Corylus avellana 0005.JPG
-fraxinus excelsior|Fraxinus excelsior 001.jpg|Esche Borke.jpg|20120901Park Wasserturm Hockenheim6.jpg|Ash Tree - seed pods.jpg
-fraxinus ornus|Bergpark Wilhelmshöhe - Baum 177 2019-05-23.JPG|Мъждрян - кора.JPG|Fraxinus ornus (subsp. ornus) sl10.jpg|Fraxinus ornus - Crni jasen (1)665.jpg
-tilia cordata|Tilia cordata 60.jpg|Tilia cordata - P1040864.jpg|20130502Tilia cordata2.jpg|Lime tree fruits.JPG
-tilia platyphyllos|NDOÖ 143 Gsanglinde Viechtwang Scharnstein 05 2015.jpg|Tilia platyphyllos bark.jpg|Tilia platyphyllos leaf.jpg|Tilia platyphyllos Owoce lipy 656.jpg
-ulmus glabra|Ulmus glabra in Golden Valley Tree Park, May 2022.jpg|Ulmus glabra Wych Elm bark.jpg|Dağ karaağacı-yaprak.JPG|Ulmus glabra seed 02.jpg
-populus nigra|Pappel an der Neckarwiese Heidelberg.jpg|Populus nigra bark.jpg|PopulusNigra4d.jpg|Populus nigra. Chopu.jpg
-populus tremula|Ospeholt i Hurdal.JPG|Ruhland, westlicher Bahndammweg bei SIAG, Zitterpappel, Rinde, Winter, 02.jpg|20130716Zitterpappel Schwetzinger Hardt4.jpg|Aspen (Populus tremula) wind-pollinated catkins pollination shedding pollen tiny seeds embedded in downy fluff in spring (pappus) (osp rakler frøspredning med vind fra hunnrakler om våren) Tjøme, Norway 2019-05-16 DSC02239.jpg
-populus alba|Populus alba 001.JPG|Lenticels on Poplar bark.jpg|Populus alba leaf.jpg|20130424Silberpappel Hockenheim5.jpg
-salix alba|Salix alba an der Isar.jpg|Salix alba bark.jpg|20130628Salix alba.jpg|Altrhein Kleiner Bodensee NSG BW KA Samen der Salix alba.JPG
-salix caprea|Salix caprea 032.jpg|20140206Salix Neulussheim3.jpg|Salix caprea 024.jpg|Salix caprea female TK 2.jpg
-platanus hispanica|Platanus.JPG|Münster, Park Sentmaring -- 2018 -- 0007.jpg|Platan klonolistny - liść.jpg|Annecy 2011 03.jpg
-platanus occidentalis|Pawling Sycamore, Valley Forge National Historic Park, Pennsylvania June 2024.jpg|American Sycamore bark - Platanus occidentalis, Leesylvania State Park, Woodbridge, Virginia.jpg|2020-07-25 08 39 33 American Sycamore leaves in mid-summer along Tranquility Lane in the Franklin Farm section of Oak Hill, Fairfax County, Virginia.jpg|2025-12-12 15 23 11 An American Sycamore fruit along Willis Drive in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-platanus orientalis|Villa Sommi Picenardi, Olgiate Molgora - Parco all'inglese 03.JPG|Proteales - Platanus orientalis - 11.jpg|Platanus orientalis leaf.JPG|P1000336 Platanus orientalis (Oriental Plane) (Platanaceae).JPG
-liriodendron tulipifera|Liriodendron tulipifera (arbre) - Laeken.JPG|Rinde Tulpenbaum 5.jpg|2012-06-20 16-14-39-feuille-Tulipier de Virginie.jpg|Tulip poplar seeds-65548.jpg
-liquidambar styraciflua|2014-11-02 13 06 29 Sweet Gum during autumn along Lower Ferry Road in Ewing, New Jersey.JPG|American Sweetgum Liquidambar styraciflua Bark Horizontal.JPG|Liquidambar feuilles FR 2013.jpg|Amberboom (Liquidambar styraciflua). Detail. 31-03-2020 (d.j.b.).jpg 06.jpg
-aesculus hippocastanum|Horse-chestnut 800.jpg|Aesculus hippocastanum textura del tronco.jpg|KastanienBlatt.JPG|Aesculus hippocastanum fruit (jha).jpg
-juglans regia|Noyer centenaire en automne.JPG|Bark of Juglans regia 01.jpg|Juglans regia (English Walnut, Persian Walnut) 692-52*B (37274339280).jpg|Dió éretlen termése.JPG
-robinia pseudoacacia|Atatürk Arboretumu 05, 2025-06-13.jpg|Bagremova kora.jpg|Black Locust Leaf Close Up.jpg|Robinia pseudoacacia fruits.jpg
-ailanthus altissima|Götterbaum (Ailanthus altissima).jpg|Ailanthus altissima bark Siemianowice.jpg|Ailanthus altissima-2.jpg|2023-07-19 13 38 01 Developing Tree-of-Heaven seeds along the edge of the forest within Ann M. Banchoff Park in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-prunus avium|Frühling blühender Kirschenbaum.jpg|Gean lenticels.JPG|Prunus avium leaf.jpg|2019-05-26 16 48 45 Ripening cherries on a tree broken during a storm along a walking path in the Franklin Glen section of Chantilly, Fairfax County, Virginia.jpg
-prunus padus|Bird cherry tree 1.jpg|Prunus padus - bark (detail).jpg|Prunus padus - feuilles.jpg|Prunus padus - Tuomi - Marjoja H9255 C.jpg
-sorbus aucuparia|Rowan tree 20081002b.jpg|Lenticels on Rowan bark, Chapeltoun, North Ayrshire.jpg|2020 year. Herbarium. Sorbus aucuparia. img-005.jpg|20130921Sorbus aucuparia1.jpg
-sorbus aria|Weilburg - Tiergarten - Mehlbeere.jpg|(ms) Sorbus aria 10.jpg|Sorbus aria detalle hoja haz y envés.JPG|გოგოსა Sorbus aria.JPG
-ilex aquifolium|Tree dsc00837.jpg|GT Holly.jpg|20200318Ilex aquifolium.jpg|2023-03-01 14 43 32 English Holly leaves and fruit along Lochatong Road in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg
-celtis australis|Tree (34983034755).jpg|Celtis australis textura del tronco.jpg|Celtis australis leaves (upperside and underside).jpg|Южна копривка - плодове и листа 4.jpg
-trachycarpus fortunei|TrachycarpusFortunei.jpg|Trachycarpus fortunei in the garden of the Musee d'Histoire naturelle in Nimes.jpg|2025-09-20 13 47 25 New leaves on a Chinese windmill palm eight months after a severe cold spell at Erini Restaurant in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg|T. trachy.-seeds-1.jpg
-paulownia tomentosa|Paulownia tomentosa JPG2a.jpg|Paulownia tomentosa bark 1.jpg|Paulownia tomentosa (6).JPG|P.tomentosa-seed-pods-1.jpg
-magnolia grandiflora|Magnolia Grandiflora, Chelsea Physic Garden, Royal Hospital Road, London - geograph.org.uk - 5036226.jpg|HKU Campus 香港大學 tree trunk 荷花玉蘭 Magnolia grandiflora sign Lotus Flowered Magnolia Nov 2017 IX1.jpg|2021-03-11 14 27 37 Southern Magnolia leaf in a forested area within the Franklin Farm section of Oak Hill, Fairfax County, Virginia.jpg|Magnolia grandiflora fruit RHu 002.JPG
-laburnum anagyroides|Laburnum anagyroides flowering.jpg|GT Laburnum bark.jpg|Leaves4.jpg|Korina 2013-05-06 Laburnum anagyroides.jpg
-cercis siliquastrum|Cercis siliquastrum - Judas tree 01.jpg|Cercis siliquastrum bark, Varna 1.jpg|Arbre de Judée FR 2012.jpg|20151112Cercis siliquastrum4.jpg
+# key | whole tree | trunk | leaves | fruits. Each number is a page on Commons: https://commons.wikimedia.org/?curid=NUMBER
+# The first one is the main picture. An empty field is searched for automatically.
+abies alba|19997705|105340199,19999903,186124784|5971058,115944890,2333999|14687333,43309645
+picea abies|17257784|6814163,147345,42801589|68497774,68497775,68497773|25635192,18474058,18474045
+larix decidua|35465820,14621133,16084969|68506054,220175,68506055|727694,1196440|8453843,8244291,12366429
+pinus sylvestris|19946919,3587739,36099454|71792620,4242389,7745860|5761430,181987945|9090366,23203199
+pinus cembra|63559600,3108671,70383538|116966754,203554771|10878901|116906263,192592212
+pinus nigra|12899563,765798|1805113,47846597,2564843|81819245,81812975|52426772,2068729,37748460
+pseudotsuga menziesii|5069363|131643530,734804,131643469|5629433|78179203,1524849,115683235
+taxus baccata|1943848|5046591|163559698,132116046|281179,86310491,2826321
+cedrus atlantica|27692151,73681403,175642540|106089482,106089487,2439063|106089489|1958869
+cedrus deodara|193558|1684426,60966783|72059208,76545283,46386311|6773893
+sequoiadendron giganteum|26110|114234069,121421953,180962423|2494865,427697|29532100,29532097,29532098
+ginkgo biloba|151968710,142701248,16362112|10260686,1895292,3138141|17217240,16696863,31196345|11669496
+acer pseudoplatanus|2713300,191191638|1892211,3661058|192413410,192413407,10181599|27071831,32444043,31177811
+acer platanoides|14989780|89123212,100160309,1774555|4892493,127672879|1774515,2444028,4892495
+acer campestre|54611853|76345427,76345934|2837916,1327316,2041487|11365106,11365152
+acer opalus|32704145||2891096,43626937,69399066|
+acer negundo|89297290|29592764,95836588,103136353|25824292|36202771,81223799,37805631
+acer palmatum|176037976,10188906|37536956|81570305,81570303|136611727,136611647
+fagus sylvatica|1492141|35047827,11380208,24340767|168928970,106317023|26963409
+castanea sativa|312833|58233973,58233992,11650984|11632445,2655411|2968434,2968428,112365660
+quercus robur|17612118|183784602,183784604,182530712|215862,7678945,323723|23807384
+quercus petraea|2920391|692836,100390438,73350213|72092038|1196016,19410180,4683121
+quercus pubescens|59926138|86832982,86832981,193665093|79857161,193665092|64173502,117824848,112412572
+quercus rubra|398300|131272281,6910152,60569164|4349297,898145,18097957|136611638,88464347,138898803
+carpinus betulus|3674024|4551021,15335973,90159693|536334,4551012,15424354|3372334,25210360,3372336
+ostrya carpinifolia|191947922|9889100,423163|91480922|11235162,1148556,35143469
+betula pendula|171870110,85861565|38807028,106340667,130819412|45439249,33599320,45439250|28932182,10702531,41149614
+alnus glutinosa|21103166,104942898|99980759,99980764,99980760|8103353|280663,97066523
+alnus incana|9450613|116750697,38842133|2333909,10399174|2333940,2333981,116750695
+corylus avellana|6042301|177860404,3437777|51985026,27087650|9624337,45604026
+fraxinus excelsior|2666053|94262327,7849192|21005236,21005202|163972358,75304728,198719968
+fraxinus ornus|79164147|35253697|56949978,56949976,56949979|62490372,62490373,7340847
+tilia cordata|1360115|132188606|25877481,15908904|32495688,2494901
+tilia platyphyllos|40570615,41612511,40957251|90214992|90214995,41021312|1627912,7692350,4250443
+ulmus glabra|118264972|12840044,18026101|4391270,1288281,1288282|26500260,26500231,64844197
+populus nigra|150415056|31373457|28145752,28145646,32743356|77648496,77725806
+populus tremula|41252183|99982713,99982715,99982716|27291456,27291415,27439451|84392760
+populus alba|10909235|17531585,28208353,163940|163946,2494840,10909257|26662456,26151902,66806122
+salix alba|34124994|2466188,15763597,105054881|27087769,20758412,21104124|33555040,184892046
+salix caprea|2643542|31023684,1876679|2041702,6220840,6220894|102506430
+platanus hispanica|5814396|69411778,6814086,69411775|1238482|34034296,5715480,43453
+platanus occidentalis|150021500,104509567|55260086,40428649|92600160,92600159|179786675,180830561
+platanus orientalis|35817054|89468340,89468339,609731|22518408,2126673,32895038|7398552,609732,46874918
+liriodendron tulipifera|9873223,133974172|15424213,4399517,15424508|19981876|60528012,48504063
+liquidambar styraciflua|36997397,118256712,118264533|47846235,47846247,54775773|30077843,81068305,2784945|88861390,88861391,88860765
+aesculus hippocastanum|1492806|1892288,177953623,13266453|19227596|1225787,4612018
+juglans regia|2822939|65603003,65603004|84938614|5916018,7299223
+robinia pseudoacacia|167821902|60065265|44025125,45107720,91921188|5124412,209890,19862965
+ailanthus altissima|311698,20752211,20669208|177953622,18685821,70053796|4233365|134643318,136844003
+prunus avium|88338|5703649,27062900,3452016|62256458,4173610|81044106,69364939
+prunus padus|5412024,162689908|39851588,27246209|27246201,32736140|5084185
+sorbus aucuparia|5029715,126641581|180853540,7724022,25837870|105465723,105465741,81828741|33648878,20684694,33648924
+sorbus aria|2409443|116620126|45269643,33154705|23206854,37286083
+ilex aquifolium|110321|176283024,95418984,95421704|102644089,91678129,99657054|129193415
+celtis australis|59601740,112691617,100527190|1892601,28040059|68828975,23193720,27764957|28627880,28627882
+trachycarpus fortunei|187483,41080132|77171422,33419020|175319951|29632922
+paulownia tomentosa|3143311|76390815,76390865,90724720|45091074|25872180
+magnolia grandiflora|133820599,176089960,147908868|63970732|101333414,1979151,37745802|73796380,11905626
+laburnum anagyroides|139977|190821301,122849727|6827111|100037454,64598028,100037472
+cercis siliquastrum|88856206,7176053,118266304|92174034,92174035,26387797|22006624,2836058,6263875|45034945,31598562,63404
+pinus mugo|203902326,203880951,204049912||203926319,22451540|26496968
+pinus strobus|5309401,60060114,54488639|10660240,152787246,322081|67613767,67613778|5309351,666504
+pinus wallichiana|398318|119179463,145958059|76545452,762639|26497025,19839527,26497074
+pinus pinea|2387,5301388,14255|80013072,9943769|9935568,9943640|233345,114967503
+pinus halepensis|35837681,1366377,20722398|68447485,172459470||8263433,11366073,50965180
+abies nordmanniana|460626,165072179|96009503,18744913||150938866,154374331,150939414
+abies grandis|8372768,10904135|249684|6626842,733869|8371002
+abies concolor|1207914|2123339,8805560|4996647,319650|319655
+abies koreana|4036598,29575460|15483047|15483063|2276470,8935805
+picea pungens|321350,6983569|39336487|666479,321351|95144215
+picea omorika|6805197,1899000,99372010|117650048|524890|5058793,3935516
+larix kaempferi|17858242|1772172,1342180|2233583|1772173,2233571
+tsuga canadensis|116216175|47788828,152787324|97968162,109145391|103696381,47788837
+cedrus libani|3426302,158762775,17797235|76322606,156680759||10977463
+sequoia sempervirens|8001541,21358083|84431110,64950092|37320262,124011552|9545998,9546021
+metasequoia glyptostroboides|15143445,3235383|69565240,21935415|10282757,6786830,1207886|180830549,6294945,147330949
+taxodium distichum|204396,69924253|47846478|180006170,180006180,2280665|166844943,62472560
+cryptomeria japonica|3311869,351823|11923055,2247723|70628695,36653207|20644649
+cunninghamia lanceolata|120042661,24575163|77511423,3852917|71813951,71813970,768998|50721017,75623964
+cupressus sempervirens|3985036,102869,26788224|76411236,76411215,137335874|6163732,71627498|11813640
+cupressus arizonica|38529076|75629617|171428323|75629605,144664236
+chamaecyparis lawsoniana|20934572,165848642,189229600|80770799,30072744|71935887,71935918,71936033|176898344,24286711
+cupressus leylandii|4135502,18672068|9021235|6171720|51511418
+thuja plicata|10635687|129541915|4551257,2458696|4179073,4179074
+thuja occidentalis|2873137|100394290,6910042|127332,111257583|91432901,114254648,2873129
+platycladus orientalis|190937,6224619|6226610|90050895,153585189,185726780|117759101,117759104,176616
+calocedrus decurrens|20365102,24884578|5763315,91658553,1892455|8877576,200788927|22868171
+juniperus communis|1201442,3260474||19259,19260|103513388,203392551
+araucaria araucana|17028233,70557515|15823606,66423560|4262040,99838115|20899361,74121695
+sciadopitys verticillata|61034461,688106|113376404,11918643|113224349,100528544|113223414,138294223
+acer monspessulanum|21513248,151054576|105370279|2891077,2891075|6699485,2891078
+acer tataricum|91253789,15730963|31248197,29028694|91253790,29027972,29027973|15979385,91253788,9655906
+acer saccharinum|2852003,38557030|1892241|22447477,343778|1008794,81570292
+acer rubrum|36970075,2842406,81570301|37537015,1762044|19181854,81068284,67646127|47713556,1008785
+acer saccharum|154433260,2611206,1025066|37632782,3137847,3137893|39535773,83883452,29788701|136611729,1008808,140427053
+acer griseum|983168,10102237,2988653|1996014,47846613,1996016|89053773,3132848,2241354|2241357,25298046
+alnus alnobetula|10118094||29788572,2506310|1293183,10118462
+alnus cordata|24436787|4245712|459802,2992198|1589220,3289625
+betula pubescens|3674016,974919|11715206|47488927|139999502
+betula utilis|1943767,766450|75645352,61189448|61034249,97253517,60852844|
+betula nigra|2272227|46808610,48340208|1765859,60852890,60853730|
+quercus cerris|1078269|124182323,127639211|29111449,29111450,19410098|115320005,5085105,388724
+quercus ilex|62382,302447,4533331|4528499,692877|4551213,749165,749149|10581951,54618758,22942484
+quercus suber|499718,4533069,162089093|73444527,41501944|4524296,3876708|1348852,7981889
+quercus palustris|2842455,37697895|16286320|81570362,54610985|136611635,81695284
+quercus frainetto|5985818,119131620,2647832|37938488,79884232|10697624,2645087,46965504|69433559,67575995,46965483
+corylus colurna|5327826,32869633|32515377,76369773|116541058,4413730|33709051,202845733,38804714
+fraxinus angustifolia|41887207,1799859|141503007,29063133|1071829,7918378|76184928,76185171
+tilia tomentosa|2788202|76758369,76758360|32435432|31072610,5086284
+tilia europaea|133089114|10353180|2130512,78837737,32493565|7754636
+ulmus minor|18726359|30978105|1217940,19065311,20912939|32286173,31769522
+ulmus laevis|1727260,32777386|99677936,41973599|40463106,40463104,10611109|78018135,20896197
+zelkova serrata|2807311,168154842|52200130,37536985|2122962|
+populus canadensis|349234|28134532,182023226|59112625,24910638|
+salix babylonica|160932202,38088501,82593685|197043739,116900117|91921178,92118496|14766709,6227196
+salix purpurea|507852,38838963||507858,180244318|
+salix viminalis|73857181||43529753,42340364,2187222|14991068
+salix fragilis|126267273,157578669||2653825,116993298|
+salix eleagnos|116810424,18660049||15674213,1031843|
+morus alba|6175873,72341226|2170207|7084073,22049803|1181679,38747302
+morus nigra|118266062,118266063,48792862|64041889,16889128|129350019,50034676,6670907|4557910,2176935,48650481
+ficus carica|123239006|45443207|89686770|61534823,7596487,25334809
+broussonetia papyrifera|3624487|34936744,11250597|44277235,63825631,1191948|44277238,81740753
+maclura pomifera|57341437,31888932|154213391,592641,6910384|10643760,42972479|592646,10293270,10798730
+juglans nigra|220742,139038697,11076195|1073222,83175365|83175366,18373434|1073230,656839,1998707
+pterocarya fraxinifolia|3167238,256931|9888916,178839588|110898580,90918243,7857092|90918237,7923348,7094644
+carya ovata|100087158|19582178,5306408,10588886|16433634,18939444,136620889|90494304,1526491,17391304
+malus sylvestris|||105411456,105460023|42895601,11740593
+malus domestica|1710238,4376535|177406048,153935744|178839035|34566048,18558905,192820238
+pyrus communis|35678771,104914618|31229480,31147308,36611196|934561|54290715,71936141
+pyrus calleryana|8804925,114696462|114696463,70641262|91921183,3024929,17715910|136659379,65186463
+cydonia oblonga|4956278|101643231,101643234|7981088|1473812,12046057
+mespilus germanica|16121821|16121924|16121995,16013834|2553989,379146,379157
+eriobotrya japonica|3664364,11948156|145742667|71637791,71642682|42749636,112923,67801100
+sorbus torminalis|143088,431992|2837317|2314274,79448105|94540106,8719696,93311737
+sorbus domestica|40503398,16874068,11911835|4223756,33114844|86302034,86302036,86302038|1169219,1106591,69444934
+sorbus intermedia|44597065|127785133|295680,127785127|2626005,54023281,127785131
+amelanchier ovalis|48607106,32703835|||26503437,37278073,943102
+amelanchier lamarckii|3997211|27062919|85869237,85869236|203385898,2228830,901493
+crataegus monogyna|7778928|7806400|26751654,104619071|108405486,5124408,11739912
+crataegus laevigata|14282590,54715914|3437781,14282499|19437798|4744064,21198805,47262205
+prunus spinosa|721954,52927||3950679|337699,33087111,95284866
+prunus mahaleb|85143521|178839440|25683465|
+prunus cerasifera|8440153,32024537|25837874,31212995|108266062,108266067,151381755|27452831
+prunus domestica|38469502||71936060,16133434|3919550,382912
+prunus serrulata|19378062,18929682,88810517||15986607,16400149,92431654|
+prunus laurocerasus|2050212||117869350,177459,159688773|117868892
+prunus armeniaca|66982559,190903308,120500925|134809656|80531563|61516113,121041,121038
+prunus persica|71877084|25837867,6183906|71883100,71936206|110593,171432733
+prunus dulcis|271934,2279721|37939189,43085668,43085669|26749143|5267536,20369746
+prunus cerasus|91599305,6578241|59159434,59159206|10470533,37686348|29907802
+prunus serotina|84637205,26393204|20693296,7843279||905438,313940
+prunus lusitanica|||802903,802900,4731285|2152172
+aesculus carnea|125038,4523039||105571941,105571942,63176252|42043535,104905634
+koelreuteria paniculata|2101636,198561,6632604|37632306,37632303|10114610|127624201,153556102,152720919
+cotinus coggygria|25763972,75099774||118432079,1224074,7636054|24664369
+rhus typhina|11266847|30110638,1905177|1540659,45504388|174764738,170523626,233558
+gleditsia triacanthos|2358823,4882777,84938405|6854682,51036346|192738540|15946877,383352,203072793
+styphnolobium japonicum|15665226,5618874||10421510,136022,10421500|389217,30549950
+albizia julibrissin|71251566,10936641|45438744,101300513|184231684,198621665|94874710,94874711,3466579
+gymnocladus dioicus|7465737,3116925,1805264|47846382,1770835,47788840|128548861,128548860,18213920|146966506,146966507
+cercidiphyllum japonicum|15132486,5461396,276025|125493700,4042863|7318135,98691311,100074723|36923934,89921409
+laburnum alpinum|33689914,32674299|113333175,99392326|186225841,74135182,74135189|120292757,186225843
+acacia dealbata|12740595,128906216|38228826|16986046,60595557,11521990|133416228,998314
+catalpa bignonioides|91038186,5637734|4141203,73737952|4141218,10793383|16530892,90447291
+davidia involucrata|132664334,162680895,166709580|61181436,16722830,15036465|16722876,2659958,59619611|50516289,50516288
+cornus mas|59619046,295623|60851061,25042851|26198355,133361738,51547401|2491326
+cornus sanguinea||31169624,157936594|158208876,105399878,5575605|84892632,202970045,109791278
+cornus kousa|173112623|25136297,60852046|75886898,4136535|71684629
+cornus florida|1979183,102564221|106875779,2126279|19181860,1562027|181124393,379532
+nyssa sylvatica|7982465,26572130,3102799|202104784,7140284|20692740,89608284|99972877,99972878
+magnolia soulangeana|511530,1340598|3896219,64929047|10566046,81068308|8320453,136611731
+magnolia kobus|23779028,94041567||132372136,5063547|2970625,22087719
+magnolia stellata|48534193|48376061|4980685,81068345,91921181|81782885,81782880,89161211
+parrotia persica|36309337,2097539,17267463|9744709,37537000,9744713|37823425,52962942|45090567,43261052
+olea europaea|54181328,12527750|178550729,2686010|15955922,12765694,166294722|123655924,74167391
+ligustrum lucidum|38234707,195391885,862035||94454859|25294489,4574309
+syringa vulgaris|881|114944666|50267518,93977496|110464120,1380328
+osmanthus fragrans|10048701,5599066||88958981,88958982,6183847|
+laurus nobilis|6746780,180796251||70630996,4316230,4316234|15077532,8828171
+cinnamomum camphora|86359032,118266535,4933497|38233807,35892237|3303757,70606143,38233803|295101,8268284
+arbutus unedo|118266220,10121903|60400453,103471507|190993773,54956287|243429,35051384
+eucalyptus globulus|6114109,2526059|71815597,71908995,71819207|71853969,71818106|923841,24496215,38232422
+lagerstroemia indica|27872003,118283944|105466702,181098073,123079984|6150539,84532719|176878225
+punica granatum|169288464,60851314|132343542|18142152,30913051|136227,98826644,11692936
+diospyros kaki|422864,1399849,11909795||50171371,71893725,50171373|8321895,40931056
+diospyros lotus||71832755|1667421|110225357,43914409,3011969
+tamarix gallica|167009,10440941|||
+buxus sempervirens|117580406,760434|98281408,2010677|25072407,896132,25075342|7368304,16155789
+euonymus europaeus|3133098,78986764|1856550,10505446|36464763,36464762|11710072,1367406,154449359
+frangula alnus|8043951|147930025|41503278,5409679,61881168|204470216,204470221,13269683,652068
+rhamnus cathartica|7318844|610320,31772187|43626940,43626938|22254088,22749525,8144015
+hippophae rhamnoides|309280|31202869,31202809|40268383,1796464,39863460|2613475,36517130,36517170
+elaeagnus angustifolia|17191769,100034738|76677094,198537808|33860312,320566,39769101|320586,28705734,25684458
+sambucus nigra|2643905,142447739|120186015|23262304|295312,2555067,301908
+sambucus racemosa|35419133,32088436||1224090,1224091|19934852,147932181,7726359
+viburnum opulus|83541292,56145613|116710241|116710226,116710228|11455618,26728552,3721805
+viburnum lantana|32351877|122507698,90133803|69675719,59839009,99390853|27445138,27576032,27445084
+staphylea pinnata|205113|126399351|19910614,17540593,124615283|32436186,570473
+erica arborea|40067882,4521356|||
+ligustrum vulgare|48536398,1210137||19478877,31477397,97743445|29709465,31082498,8301757
+melia azedarach|193955866,3604204|486146,109784756|104532102,2144967,71936576|433737,53115658
+citrus trifoliata|178470769|157978890,157978893|157978878|176621584,178470778,44449044
+camellia japonica|10899766,134823252||133351781,71890811|166682580,36780428
+chamaerops humilis|1333755,1333756,1333764||6816519,48737075,3875156|5235235,8113204
+phoenix canariensis|837838,710642,147370455|15458510||37667392,14827055
+buddleja davidii|2448125,11001701||67765637,40212346|45855606

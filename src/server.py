@@ -20,6 +20,7 @@ import html
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import ssl
@@ -75,7 +76,7 @@ SERVER_MODE = os.environ.get("TREE_ID_SERVER") == "1"
 settings = dict(DEFAULTS)
 busy = threading.BoundedSemaphore(4)        # identifications at the same time
 PHOTO_PAUSE = 1.0           # seconds between two pictures asked from Wikimedia
-RESULT = 2                  # goes up when saved results should be counted again
+RESULT = 3                  # goes up when saved results should be counted again
 quota = {"left": None}                      # Pl@ntNet identifications left today, for everyone
 
 # --- How certain is a result? -------------------------------------------------
@@ -370,7 +371,7 @@ def rank(plantnet, florid, lang):
             "plantnet": p.get(key), "florid": f.get(key),
             "confidence": round(min(trust[key], 0.99), 3)})
     listing = lambda t, rows: [
-        {"name": pretty(next(r for r in rows if r["key"] == k)["name"]), "score": round(v, 4)}
+        {"name": pretty(next(r for r in rows if r["key"] == k)["name"]), "guide": guide_key(k), "score": round(v, 4)}
         for k, v in sorted(t.items(), key=lambda kv: -kv[1])[:10]]
     result["plantnet_top"], result["florid_top"] = listing(p, plantnet), listing(f, florid)
     return result
@@ -393,22 +394,49 @@ def recount(data):
 # --- The field guide -----------------------------------------------------------
 
 PARTS = ("leaf", "bark", "fruit", "tip")
-CONIFERS = {"abies", "picea", "larix", "pinus", "pseudotsuga", "taxus", "cedrus", "sequoiadendron"}
-OTHER_NAMES = {"aria edulis": "sorbus aria", "platanus acerifolia": "platanus hispanica"}
+CONIFERS = {"abies", "picea", "larix", "pinus", "pseudotsuga", "taxus", "cedrus", "sequoiadendron", "sequoia",
+            "metasequoia", "taxodium", "cryptomeria", "cunninghamia", "cupressus", "chamaecyparis", "thuja",
+            "platycladus", "calocedrus", "juniperus", "araucaria", "sciadopitys", "tsuga"}
+PALMS = {"trachycarpus", "chamaerops", "phoenix"}
+HYBRIDS = {"platanus hispanica", "tilia europaea", "populus canadensis", "salix fragilis", "cupressus leylandii",
+           "aesculus carnea", "magnolia soulangeana"}
+# Other scientific names that the services or Wikipedia use for trees in the guide.
+OTHER_NAMES = {
+    "platanus acerifolia": "platanus hispanica", "aria edulis": "sorbus aria",
+    "torminalis glaberrima": "sorbus torminalis", "cormus domestica": "sorbus domestica",
+    "scandosorbus intermedia": "sorbus intermedia", "crataegus germanica": "mespilus germanica",
+    "rhaphiolepis bibas": "eriobotrya japonica", "hesperocyparis arizonica": "cupressus arizonica",
+    "hesperocyparis glabra": "cupressus arizonica", "cupressus glabra": "cupressus arizonica",
+    "cuprocyparis leylandii": "cupressus leylandii", "hesperotropsis leylandii": "cupressus leylandii",
+    "cupressocyparis leylandii": "cupressus leylandii", "thuja orientalis": "platycladus orientalis",
+    "alnus viridis": "alnus alnobetula", "betula alba": "betula pubescens", "betula verrucosa": "betula pendula",
+    "quercus sessiliflora": "quercus petraea", "quercus pedunculata": "quercus robur",
+    "fraxinus oxycarpa": "fraxinus angustifolia", "tilia vulgaris": "tilia europaea",
+    "ulmus campestris": "ulmus minor", "ulmus procera": "ulmus minor", "ulmus carpinifolia": "ulmus minor",
+    "populus euramericana": "populus canadensis", "salix sepulcralis": "salix babylonica",
+    "salix pendulina": "salix babylonica", "salix euxina": "salix fragilis", "salix rubens": "salix fragilis",
+    "malus pumila": "malus domestica", "prunus amygdalus": "prunus dulcis", "sophora japonica": "styphnolobium japonicum",
+    "rhus hirta": "rhus typhina", "camphora officinarum": "cinnamomum camphora", "cerasus avium": "prunus avium",
+    "padus avium": "prunus padus", "padus serotina": "prunus serotina", "laurocerasus officinalis": "prunus laurocerasus",
+    "poncirus trifoliata": "citrus trifoliata", "frangula dodonei": "frangula alnus", "benthamidia japonica": "cornus kousa",
+    "benthamidia florida": "cornus florida", "elaeagnus rhamnoides": "hippophae rhamnoides",
+}
 
 
 def read_guide(trees, pictures):
     table = lambda text: [line.split("|") for line in text.splitlines() if line and line[0] != "#"]
     guide = {}
-    for key, en, it, height, origin, poison, *rest, like in table(trees):
-        genus = key.split()[0]
+    for place, (key, en, it, height, origin, poison, *rest, like) in enumerate(table(trees)):
+        genus, epithet = key.split()
         guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "poison": int(poison),
-                      "height": [int(n) for n in height.split("-")], "like": like,
-                      "kind": "conifer" if genus in CONIFERS else "palm" if genus == "trachycarpus" else "broad",
-                      "name": pretty(key.replace(" hispanica", " × hispanica")).capitalize(),
-                      "en": dict(zip(PARTS, rest[0::2])), "it": dict(zip(PARTS, rest[1::2]))}
+                      "height": [int(n) for n in height.split("-")], "like": like, "common": place < 60,
+                      "kind": "conifer" if genus in CONIFERS else "palm" if genus in PALMS else "broad",
+                      "name": "%s %s%s" % (genus.capitalize(), "× " if key in HYBRIDS else "", epithet),
+                      "en": dict(zip(PARTS, rest[0::2])), "it": dict(zip(PARTS, rest[1::2])),
+                      "files": {slot: [] for slot in ("tree", "bark", "leaf", "fruit")}}
     for key, *files in table(pictures):
-        guide[key]["files"] = dict(zip(("tree", "bark", "leaf", "fruit"), files))
+        guide[key]["files"] = {slot: ids.split(",") if ids else []
+                               for slot, ids in zip(("tree", "bark", "leaf", "fruit"), files)}
     return guide
 
 
@@ -431,43 +459,45 @@ def merge_names(*lists):
 
 
 # Wikimedia refuses pictures that are asked for too fast. So this program fetches the
-# guide's pictures slowly, keeps them in a temporary folder and serves them itself.
-album = {"photos": {}, "asked": 0.0, "lock": threading.Lock()}
+# first picture of every part slowly, keeps it in a temporary folder and serves it itself.
+# Phones ask Wikimedia for the others.
+album = {"photos": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
 PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
+KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(2)
 
 
-def photo_id(name):
-    return hashlib.sha256(name.encode()).hexdigest()[:16]
+def first_photos(slot):
+    return [entry["files"][slot][0] for entry in GUIDE.values() if entry["files"][slot]]
 
 
 def photo_file(wanted, tries=2):
-    """The bytes of a picture of the guide, or None."""
-    name = next((n for n in album["photos"] if photo_id(n) == wanted), None)
+    """The bytes of a picture of the guide, by its number, or None."""
     path = PHOTO_FOLDER / (wanted + ".jpg")
     if path.is_file():
         return path.read_bytes()
-    if not name:
+    if wanted not in album["photos"]:
         return None
     with fetching:
         for attempt in range(tries):
             if path.is_file():
                 return path.read_bytes()
-            request = urllib.request.Request(album["photos"][name]["source"], headers={"User-Agent": AGENT})
+            request = urllib.request.Request(album["photos"][wanted]["source"], headers={"User-Agent": AGENT})
             try:
                 with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
                     data = reply.read(3_000_000)
                 break
             except OSError as err:          # 429 means: too fast
                 if attempt + 1 == tries:
-                    print("No picture %s: %s" % (name, err))
+                    print("No picture %s: %s" % (wanted, err))
                     return None
                 time.sleep(4 * (attempt + 1))
     try:
         PHOTO_FOLDER.mkdir(exist_ok=True)
-        half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
-        half.write_bytes(data)
-        half.replace(path)
+        if shutil.disk_usage(PHOTO_FOLDER).free > KEEP_FREE + len(data):
+            half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
+            half.write_bytes(data)
+            half.replace(path)
     except OSError:                         # no space: then it's asked for again next time
         pass
     return data
@@ -475,47 +505,53 @@ def photo_file(wanted, tries=2):
 
 def gather_photos():
     """Runs in the background after every start."""
-    guide_photos()
-    files = {photo_id(entry["files"][slot]) for entry in GUIDE.values() for slot in SLOTS if entry["files"][slot]}
+    guide_answer()
+    files = {number for slot in SLOTS for number in first_photos(slot)}
     for old in PHOTO_FOLDER.glob("*.*") if PHOTO_FOLDER.is_dir() else []:
         if old.stem not in files or old.suffix != ".jpg":
             old.unlink(missing_ok=True)     # a picture that was replaced, or half of one
-    for slot in ("leaf", "tree", "bark", "fruit"):
-        for entry in GUIDE.values():
-            wanted = photo_id(entry["files"][slot])
-            if entry["files"][slot] and not (PHOTO_FOLDER / (wanted + ".jpg")).is_file():
-                photo_file(wanted, 4)
+    for slot in ("leaf", "tree", "fruit", "bark"):
+        for number in first_photos(slot):
+            path = PHOTO_FOLDER / (number + ".jpg")
+            if not path.is_file():
+                photo_file(number, 4)
+                if not path.is_file() and PHOTO_FOLDER.is_dir() and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE * 1.1:
+                    return print("No room for more pictures of the guide. The others come from Wikimedia.")
                 time.sleep(PHOTO_PAUSE)
     print("The guide's pictures are ready.")
 
 
 def guide_photos():
-    """The hand-picked pictures of the guide, asked from Commons once a day."""
-    wanted = {name for entry in GUIDE.values() for name in entry["files"].values() if name}
+    """What Commons says about the pictures of the guide, asked once a day."""
+    wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
+    pause = 86400 if len(album["photos"]) == len(wanted) else 300
+    if time.time() - album["asked"] > pause or not album["asked"]:
+        album["asked"] = time.time()
+        numbers = sorted(wanted - album["photos"].keys() if pause == 300 else wanted)
+        with ThreadPoolExecutor(3) as pool:
+            for found in pool.map(numbered_photos, [numbers[i:i + 50] for i in range(0, len(numbers), 50)]):
+                album["photos"].update(found)
+        album["mark"] = ""
+        print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
+    return album["photos"]
+
+
+def guide_answer():
+    """The whole guide for the app, already compressed, and a mark that changes with it."""
     with album["lock"]:
-        pause = 86400 if len(album["photos"]) == len(wanted) else 300
-        if time.time() - album["asked"] > pause or not album["asked"]:
-            album["asked"] = time.time()
-            names = sorted(wanted)
-            with ThreadPoolExecutor(3) as pool:
-                for found in pool.map(named_photos, [names[i:i + 40] for i in range(0, len(names), 40)]):
-                    album["photos"].update({n: {**photo, "source": photo["small"]} for n, photo in found.items()})
-            print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
-        return dict(album["photos"])
-
-
-def guide_photo_sets():
-    photos = {name: {**photo, "small": "/photo/" + photo_id(name)} for name, photo in guide_photos().items()}
-    for photo in photos.values():
-        photo.pop("source", None)
-    return {key: {slot: [photos[name]] for slot, name in entry["files"].items() if name in photos}
-            for key, entry in GUIDE.items()}
-
-
-def whole_guide():
-    sets = guide_photo_sets()
-    return [{**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets[key]}
-            for key, entry in GUIDE.items()]
+        photos = guide_photos()
+        if not album["mark"]:
+            guide = []
+            for key, entry in GUIDE.items():
+                sets = {}
+                for slot, numbers in entry["files"].items():
+                    sets[slot] = [{k: v for k, v in photos[n].items() if k != "source"} for n in numbers if n in photos]
+                    if sets[slot] and numbers[0] in photos:
+                        sets[slot][0]["small"] = "/photo/" + numbers[0]
+                guide.append({**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets})
+            plain = json.dumps(guide, ensure_ascii=False, separators=(",", ":")).encode()
+            album["guide"], album["mark"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
+        return album["guide"], album["mark"]
 
 
 # --- Pictures and text about a species ----------------------------------------
@@ -562,7 +598,7 @@ def read_photo(page):
     meta = info.get("extmetadata", {})
     plain = lambda f: html.unescape(re.sub(r"<[^>]+>", "", meta.get(f, {}).get("value", ""))).strip()
     author = " ".join(plain("Artist").split())[:60] or "Unknown author"
-    medium = info["thumburl"]
+    medium = info["thumburl"].split("?")[0]
     return {"small": medium.replace("/960px-", "/500px-"), "medium": medium,
             "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
             "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
@@ -570,15 +606,18 @@ def read_photo(page):
 
 
 def named_photos(names):
-    """Looks up pictures by file name. Files that were renamed are found too."""
-    answer = commons(post=True, titles="|".join("File:" + n for n in names), redirects=1, **IMAGE_INFO)
-    moved = {m["to"]: m["from"] for m in answer.get("redirects", [])}
-    found = {}
-    for page in answer.get("pages", []):
-        photo = read_photo(page)
-        if photo:
-            found[moved.get(page["title"], page["title"])[5:]] = photo
-    return found
+    """Looks up pictures by file name."""
+    answer = commons(post=True, titles="|".join("File:" + n for n in names), **IMAGE_INFO)
+    photos = {page["title"][5:]: read_photo(page) for page in answer.get("pages", [])}
+    return {name: photo for name, photo in photos.items() if photo}
+
+
+def numbered_photos(numbers):
+    """Looks up pictures by their page number, which stays when a file is renamed."""
+    answer = commons(post=True, pageids="|".join(numbers), **IMAGE_INFO)
+    photos = {str(page.get("pageid")): read_photo(page) for page in answer.get("pages", [])}
+    return {number: {**photo, "source": photo["medium"].replace("/960px-", "/330px-")}
+            for number, photo in photos.items() if photo}
 
 
 def search_photos(slot, genus="", **query):
@@ -784,8 +823,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "TreeID", ""
     timeout = 60                # drops connections that stall
 
-    def send(self, status, content, content_type, cookie=None, keep="no-store"):
-        packed = len(content) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "") \
+    def send(self, status, content, content_type, cookie=None, keep="no-store", extra={}):
+        packed = not extra and len(content) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "") \
             and not content_type.startswith("image/")
         if packed:
             content = gzip.compress(content, 6)
@@ -799,8 +838,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
-        if cookie:
-            self.send_header("Set-Cookie", cookie)
+        for name, value in {**extra, **({"Set-Cookie": cookie} if cookie else {})}.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(content)
 
@@ -824,14 +863,22 @@ class Handler(BaseHTTPRequestHandler):
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
         elif not self.allowed():
             self.send_json(401, {"error": "login"})
-        elif re.fullmatch(r"/photo/[0-9a-f]{16}", path):
+        elif re.fullmatch(r"/photo/\d{1,12}", path):
             data = photo_file(path[7:])
             if data:
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
             else:
                 self.send(503, b"Try again", "text/plain")
         elif path == "/guide":
-            self.send_json(200, whole_guide())
+            content, mark = guide_answer()
+            if self.headers.get("If-None-Match") == mark:
+                self.send_response(304)
+                self.send_header("ETag", mark)
+                self.end_headers()
+            else:
+                packed = "gzip" in self.headers.get("Accept-Encoding", "")
+                self.send(200, content if packed else gzip.decompress(content), "application/json", keep="private, no-cache",
+                          extra={"ETag": mark, **({"Content-Encoding": "gzip"} if packed else {})})
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -956,7 +1003,7 @@ def self_check():
     rows = [{"key": "quercus robur", "score": 0.64}, {"key": "quercus petraea", "score": 0.12}]
     other = [{"key": "quercus robur", "score": 0.004}, {"key": "fagus sylvatica", "score": 0.05}]
     assert 0.55 < combine(rows, other)[2]["quercus robur"] < 0.7
-    assert len(GUIDE) > 50 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
+    assert len(GUIDE) > 200 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)

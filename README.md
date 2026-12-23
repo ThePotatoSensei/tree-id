@@ -4,7 +4,8 @@ A small web app that identifies a tree from photos. It asks two services,
 [Pl@ntNet](https://plantnet.org/) and [FlorID](https://florid.ch/), and combines
 their answers. The best match comes first, with its confidence, pictures, height and
 how to recognise it. Swipe for up to four other candidates, or compare two side by side.
-Every tree is saved in a library on the device, and there's a guide to 60 common trees.
+Every tree is saved in a library on the device. There's a guide to 207 trees and large
+shrubs, and a quiz to learn them.
 In English and Italian.
 
 It works best with a close-up of one leaf.
@@ -43,7 +44,7 @@ Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.
 | `src/server.py` | Requests, combining the answers, access code, updates |
 | `src/page.html` | The app itself |
 | `src/texts.js` | Its texts in both languages |
-| `src/trees.txt` | The field guide: height, origin, leaves, trunk and fruits of 60 common trees |
+| `src/trees.txt` | The field guide: height, origin, leaves, trunk and fruits of 207 trees |
 | `src/pictures.txt` | The pictures of the guide, chosen by hand from Wikimedia Commons |
 | `src/login.html` | The access code page |
 
@@ -51,7 +52,8 @@ The limits that decide when a result counts as certain are at the top of `src/se
 Each service counts by how much it recognised in the photo, so one that saw nearly nothing
 can't pull down the other.
 
-The server fetches the guide's pictures from Wikimedia once, slowly, and keeps a temporary copy.
+The server fetches the main pictures of the guide from Wikimedia once, slowly, and keeps a
+temporary copy. The library and the quiz progress stay on each device.
 
 ## Credits
 
