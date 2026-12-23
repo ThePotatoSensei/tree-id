@@ -396,10 +396,17 @@ def recount(data):
 PARTS = ("leaf", "bark", "fruit", "tip")
 CONIFERS = {"abies", "picea", "larix", "pinus", "pseudotsuga", "taxus", "cedrus", "sequoiadendron", "sequoia",
             "metasequoia", "taxodium", "cryptomeria", "cunninghamia", "cupressus", "chamaecyparis", "thuja",
-            "platycladus", "calocedrus", "juniperus", "araucaria", "sciadopitys", "tsuga"}
-PALMS = {"trachycarpus", "chamaerops", "phoenix"}
+            "platycladus", "calocedrus", "juniperus", "araucaria", "sciadopitys", "tsuga", "pseudolarix",
+            "thujopsis", "cephalotaxus", "torreya", "podocarpus", "agathis", "wollemia", "fitzroya", "tetraclinis"}
+PALMS = {"trachycarpus", "chamaerops", "phoenix", "cocos", "washingtonia", "butia", "brahea", "jubaea", "syagrus",
+         "roystonea", "elaeis", "areca", "howea", "sabal",      # and others that look like one:
+         "cycas", "dicksonia", "yucca", "dracaena", "cordyline", "aloidendron", "beaucarnea", "ravenala", "musa"}
 HYBRIDS = {"platanus hispanica", "tilia europaea", "populus canadensis", "salix fragilis", "cupressus leylandii",
-           "aesculus carnea", "magnolia soulangeana"}
+           "aesculus carnea", "magnolia soulangeana", "acer freemanii", "alnus spaethii", "tilia euchlora",
+           "ulmus hollandica", "populus canescens", "salix sepulcralis", "quercus hispanica", "crataegus lavalleei",
+           "crataegus persimilis", "laburnum watereri", "magnolia loebneri", "photinia fraseri", "prunus yedoensis",
+           "hamamelis intermedia", "ilex altaclerensis", "elaeagnus submacrophylla", "citrus limon",
+           "citrus aurantium", "citrus sinensis", "citrus paradisi"}
 # Other scientific names that the services or Wikipedia use for trees in the guide.
 OTHER_NAMES = {
     "platanus acerifolia": "platanus hispanica", "aria edulis": "sorbus aria",
@@ -413,13 +420,59 @@ OTHER_NAMES = {
     "quercus sessiliflora": "quercus petraea", "quercus pedunculata": "quercus robur",
     "fraxinus oxycarpa": "fraxinus angustifolia", "tilia vulgaris": "tilia europaea",
     "ulmus campestris": "ulmus minor", "ulmus procera": "ulmus minor", "ulmus carpinifolia": "ulmus minor",
-    "populus euramericana": "populus canadensis", "salix sepulcralis": "salix babylonica",
+    "populus euramericana": "populus canadensis",
     "salix pendulina": "salix babylonica", "salix euxina": "salix fragilis", "salix rubens": "salix fragilis",
     "malus pumila": "malus domestica", "prunus amygdalus": "prunus dulcis", "sophora japonica": "styphnolobium japonicum",
     "rhus hirta": "rhus typhina", "camphora officinarum": "cinnamomum camphora", "cerasus avium": "prunus avium",
     "padus avium": "prunus padus", "padus serotina": "prunus serotina", "laurocerasus officinalis": "prunus laurocerasus",
     "poncirus trifoliata": "citrus trifoliata", "frangula dodonei": "frangula alnus", "benthamidia japonica": "cornus kousa",
     "benthamidia florida": "cornus florida", "elaeagnus rhamnoides": "hippophae rhamnoides",
+    "xanthocyparis nootkatensis": "cupressus nootkatensis",
+    "callitropsis nootkatensis": "cupressus nootkatensis",
+    "chamaecyparis nootkatensis": "cupressus nootkatensis",
+    "hesperocyparis macrocarpa": "cupressus macrocarpa", "pinus leucodermis": "pinus heldreichii",
+    "pinus pentaphylla": "pinus parviflora", "taxodium huegelii": "taxodium mucronatum",
+    "juniperus deltoides": "juniperus oxycedrus", "pinus rotundata": "pinus uncinata",
+    "abies arizonica": "abies lasiocarpa", "salix nigricans": "salix myrsinifolia",
+    "salix chrysocoma": "salix sepulcralis", "populus hybrida": "populus canescens",
+    "betula lutea": "betula alleghaniensis", "quercus macrolepis": "quercus ithaburensis",
+    "quercus crenata": "quercus hispanica", "quercus borealis": "quercus rubra",
+    "quercus mirbeckii": "quercus canariensis", "malus sieboldii": "malus toringo",
+    "pyrus amygdaliformis": "pyrus spinosa", "hedlundia mougeotii": "sorbus mougeotii",
+    "karpatiosorbus latifolia": "sorbus latifolia", "chamaemespilus alpina": "sorbus chamaemespilus",
+    "hedlundia hybrida": "sorbus hybrida", "crataegus lavallei": "crataegus lavalleei",
+    "crataegus carrierei": "crataegus lavalleei", "crataegus pedicellata": "crataegus coccinea",
+    "crataegus prunifolia": "crataegus persimilis", "prunus itosakura": "prunus subhirtella",
+    "prunus pendula": "prunus subhirtella", "padus maackii": "prunus maackii",
+    "padus virginiana": "prunus virginiana", "armeniaca mume": "prunus mume",
+    "armeniaca brigantina": "prunus brigantina", "chaenomeles sinensis": "pseudocydonia sinensis",
+    "photinia serrulata": "photinia serratifolia", "cladrastis lutea": "cladrastis kentukea",
+    "acacia cyanophylla": "acacia saligna", "acacia tortilis": "vachellia tortilis",
+    "albizia saman": "samanea saman", "magnolia hypoleuca": "magnolia obovata",
+    "magnolia heptapeta": "magnolia denudata", "magnolia quinquepeta": "magnolia liliiflora",
+    "cornus stolonifera": "cornus sericea", "swida sericea": "cornus sericea", "swida alba": "cornus alba",
+    "swida controversa": "cornus controversa", "aesculus octandra": "aesculus flava",
+    "schinus terebinthifolius": "schinus terebinthifolia", "schinus areira": "schinus molle",
+    "rhus verniciflua": "toxicodendron vernicifluum", "evodia daniellii": "tetradium daniellii",
+    "euodia daniellii": "tetradium daniellii", "euodia hupehensis": "tetradium daniellii",
+    "fortunella margarita": "citrus japonica", "fortunella japonica": "citrus japonica",
+    "citrus margarita": "citrus japonica", "cedrela sinensis": "toona sinensis",
+    "handroanthus heptaphyllus": "handroanthus impetiginosus",
+    "tabebuia impetiginosa": "handroanthus impetiginosus", "kigelia pinnata": "kigelia africana",
+    "halesia tetraptera": "halesia carolina", "styrax officinale": "styrax officinalis",
+    "elaeagnus ebbingei": "elaeagnus submacrophylla", "berberis aquifolium": "mahonia aquifolium",
+    "feijoa sellowiana": "acca sellowiana", "eucalyptus citriodora": "corymbia citriodora",
+    "melaleuca citrina": "callistemon citrinus", "eugenia caryophyllata": "syzygium aromaticum",
+    "cinnamomum zeylanicum": "cinnamomum verum", "ficus retusa": "ficus microcarpa",
+    "ficus nitida": "ficus microcarpa", "chorisia speciosa": "ceiba speciosa",
+    "sapium sebiferum": "triadica sebifera", "sideroxylon spinosum": "argania spinosa",
+    "butyrospermum parkii": "vitellaria paradoxa", "thevetia peruviana": "cascabela thevetia",
+    "yucca elephantipes": "yucca gigantea", "yucca guatemalensis": "yucca gigantea",
+    "aloe dichotoma": "aloidendron dichotomum", "nolina recurvata": "beaucarnea recurvata",
+    "butia capitata": "butia odorata", "arecastrum romanzoffianum": "syagrus romanzoffiana",
+    "rhamnus alpinus": "rhamnus alpina", "quercus aegilops": "quercus ithaburensis",
+    "rhododendron baeticum": "rhododendron ponticum", "cydonia sinensis": "pseudocydonia sinensis",
+    "larix russica": "larix sibirica", "bombax malabaricum": "bombax ceiba",
 }
 
 
@@ -428,7 +481,8 @@ def read_guide(trees, pictures):
     guide = {}
     for place, (key, en, it, height, origin, poison, *rest, like) in enumerate(table(trees)):
         genus, epithet = key.split()
-        guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "poison": int(poison),
+        origin, home = origin.split(":")
+        guide[key] = {"names": {"en": en, "it": it}, "origin": origin, "home": home, "poison": int(poison),
                       "height": [int(n) for n in height.split("-")], "like": like, "common": place < 60,
                       "kind": "conifer" if genus in CONIFERS else "palm" if genus in PALMS else "broad",
                       "name": "%s %s%s" % (genus.capitalize(), "× " if key in HYBRIDS else "", epithet),
@@ -462,14 +516,16 @@ def merge_names(*lists):
 # first picture of every part slowly, keeps it in a temporary folder and serves it itself.
 # Phones ask Wikimedia for the others. On a mobile network many people share one address,
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
-album = {"photos": {}, "seen": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
+album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
 PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
 
 
 def first_photos(slot):
-    return [entry["files"][slot][0] for entry in GUIDE.values() if entry["files"][slot]]
+    """The trees that grow here come first, in case there's no room for all."""
+    ranked = sorted(GUIDE.values(), key=lambda entry: "MW".find(entry["origin"] or "-"))
+    return [entry["files"][slot][0] for entry in ranked if entry["files"][slot]]
 
 
 def photo_file(wanted, width=330, tries=2):
@@ -510,10 +566,14 @@ def photo_file(wanted, width=330, tries=2):
 
 def gather_photos():
     """Runs in the background after every start."""
-    guide_answer()
-    files = {number for slot in SLOTS for number in first_photos(slot)}
+    for _ in range(10):                     # Wikimedia may refuse a part of so many questions
+        guide_answer()
+        if album["full"]:
+            break
+        time.sleep(PHOTO_PAUSE * 125)
+    files = {number for slot in SLOTS for number in first_photos(slot)} | {"about"}
     for old in PHOTO_FOLDER.glob("*.*") if PHOTO_FOLDER.is_dir() else []:
-        if old.stem not in files or old.suffix != ".jpg":
+        if old.stem not in files or old.suffix not in (".jpg", ".json"):
             old.unlink(missing_ok=True)     # a picture that was replaced, or half of one
     for slot in ("leaf", "tree", "fruit", "bark"):
         for number in first_photos(slot):
@@ -527,17 +587,35 @@ def gather_photos():
 
 
 def guide_photos():
-    """What Commons says about the pictures of the guide, asked once a day."""
+    """What Commons says about the pictures of the guide. It's asked once a week, and the
+    answers are kept in the temporary folder, so a restart doesn't ask it all again."""
     wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
-    pause = 86400 if len(album["photos"]) == len(wanted) else 300
-    if time.time() - album["asked"] > pause or not album["asked"]:
-        album["asked"] = time.time()
-        numbers = sorted(wanted - album["photos"].keys() if pause == 300 else wanted)
+    notes, week = PHOTO_FOLDER / "about.json", 7 * 86400
+    if not album["asked"]:
+        try:
+            if time.time() - notes.stat().st_mtime < week:
+                kept = json.loads(notes.read_text("utf-8"))
+                album["photos"].update({n: photo for n, photo in kept.items() if n in wanted})
+                album["asked"] = notes.stat().st_mtime
+        except (OSError, ValueError):
+            pass
+    missing = wanted - album["photos"].keys()
+    album["full"] = len(missing) <= len(wanted) * 0.03      # a few may be deleted one day
+    if time.time() - album["asked"] > (week if album["full"] else 100):
+        numbers = sorted(wanted if album["full"] else missing)
         with ThreadPoolExecutor(3) as pool:
             for found in pool.map(numbered_photos, [numbers[i:i + 50] for i in range(0, len(numbers), 50)]):
                 album["photos"].update(found)
-        album["mark"] = ""
+        album["asked"], album["mark"] = time.time(), ""
+        album["full"] = len(wanted - album["photos"].keys()) <= len(wanted) * 0.03
         print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
+        try:
+            PHOTO_FOLDER.mkdir(exist_ok=True)
+            half = notes.with_suffix(".%s" % uuid.uuid4().hex[:8])
+            half.write_text(json.dumps(album["photos"]), "utf-8")
+            half.replace(notes)
+        except OSError:
+            pass
     return album["photos"]
 
 
@@ -1014,7 +1092,7 @@ def self_check():
     rows = [{"key": "quercus robur", "score": 0.64}, {"key": "quercus petraea", "score": 0.12}]
     other = [{"key": "quercus robur", "score": 0.004}, {"key": "fagus sylvatica", "score": 0.05}]
     assert 0.55 < combine(rows, other)[2]["quercus robur"] < 0.7
-    assert len(GUIDE) > 200 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
+    assert len(GUIDE) > 600 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)
