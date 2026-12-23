@@ -460,38 +460,43 @@ def merge_names(*lists):
 
 # Wikimedia refuses pictures that are asked for too fast. So this program fetches the
 # first picture of every part slowly, keeps it in a temporary folder and serves it itself.
-# Phones ask Wikimedia for the others.
-album = {"photos": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
+# Phones ask Wikimedia for the others. On a mobile network many people share one address,
+# so Wikimedia often refuses a phone: then this program fetches that picture for it.
+album = {"photos": {}, "seen": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
 PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
-fetching = threading.BoundedSemaphore(2)
+fetching = threading.BoundedSemaphore(4)
 
 
 def first_photos(slot):
     return [entry["files"][slot][0] for entry in GUIDE.values() if entry["files"][slot]]
 
 
-def photo_file(wanted, tries=2):
-    """The bytes of a picture of the guide, by its number, or None."""
+def photo_file(wanted, width=330, tries=2):
+    """The bytes of a picture, by its number, or None. Only pictures that this program
+    showed before can be asked for, and only the small main ones of the guide are kept."""
     path = PHOTO_FOLDER / (wanted + ".jpg")
-    if path.is_file():
+    if width == 330 and path.is_file():
         return path.read_bytes()
-    if wanted not in album["photos"]:
+    photo = album["photos"].get(wanted) or album["seen"].get(wanted)
+    if not photo:
         return None
-    with fetching:
-        for attempt in range(tries):
-            if path.is_file():
-                return path.read_bytes()
-            request = urllib.request.Request(album["photos"][wanted]["source"], headers={"User-Agent": AGENT})
+    data = None
+    for attempt in range(tries):
+        with fetching:
+            request = urllib.request.Request(photo["medium"].replace("/960px-", "/%dpx-" % width),
+                                             headers={"User-Agent": AGENT})
             try:
                 with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
-                    data = reply.read(3_000_000)
+                    data = reply.read(6_000_000)
                 break
             except OSError as err:          # 429 means: too fast
                 if attempt + 1 == tries:
                     print("No picture %s: %s" % (wanted, err))
                     return None
-                time.sleep(4 * (attempt + 1))
+        time.sleep((1.5 if tries == 2 else 4) * (attempt + 1))
+    if width != 330 or not any(wanted in first_photos(slot) for slot in SLOTS):
+        return data
     try:
         PHOTO_FOLDER.mkdir(exist_ok=True)
         if shutil.disk_usage(PHOTO_FOLDER).free > KEEP_FREE + len(data):
@@ -514,7 +519,7 @@ def gather_photos():
         for number in first_photos(slot):
             path = PHOTO_FOLDER / (number + ".jpg")
             if not path.is_file():
-                photo_file(number, 4)
+                photo_file(number, tries=4)
                 if not path.is_file() and PHOTO_FOLDER.is_dir() and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE * 1.1:
                     return print("No room for more pictures of the guide. The others come from Wikimedia.")
                 time.sleep(PHOTO_PAUSE)
@@ -545,7 +550,7 @@ def guide_answer():
             for key, entry in GUIDE.items():
                 sets = {}
                 for slot, numbers in entry["files"].items():
-                    sets[slot] = [{k: v for k, v in photos[n].items() if k != "source"} for n in numbers if n in photos]
+                    sets[slot] = [dict(photos[n]) for n in numbers if n in photos]
                     if sets[slot] and numbers[0] in photos:
                         sets[slot][0]["small"] = "/photo/" + numbers[0]
                 guide.append({**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets})
@@ -599,10 +604,14 @@ def read_photo(page):
     plain = lambda f: html.unescape(re.sub(r"<[^>]+>", "", meta.get(f, {}).get("value", ""))).strip()
     author = " ".join(plain("Artist").split())[:60] or "Unknown author"
     medium = info["thumburl"].split("?")[0]
-    return {"small": medium.replace("/960px-", "/500px-"), "medium": medium,
+    photo = {"id": str(page.get("pageid", "")), "small": medium.replace("/960px-", "/500px-"), "medium": medium,
             "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
             "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
             "page": info["descriptionurl"]}
+    if len(album["seen"]) > 5000:
+        album["seen"].clear()
+    album["seen"][photo["id"]] = photo
+    return photo
 
 
 def named_photos(names):
@@ -616,8 +625,7 @@ def numbered_photos(numbers):
     """Looks up pictures by their page number, which stays when a file is renamed."""
     answer = commons(post=True, pageids="|".join(numbers), **IMAGE_INFO)
     photos = {str(page.get("pageid")): read_photo(page) for page in answer.get("pages", [])}
-    return {number: {**photo, "source": photo["medium"].replace("/960px-", "/330px-")}
-            for number, photo in photos.items() if photo}
+    return {number: photo for number, photo in photos.items() if photo}
 
 
 def search_photos(slot, genus="", **query):
@@ -863,8 +871,11 @@ class Handler(BaseHTTPRequestHandler):
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
         elif not self.allowed():
             self.send_json(401, {"error": "login"})
-        elif re.fullmatch(r"/photo/\d{1,12}", path):
-            data = photo_file(path[7:])
+        elif path == "/version":
+            self.send_json(200, {"version": version(OWN_FILE)})
+        elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
+            number, large = path[7:].partition("/")[::2]
+            data = photo_file(number, 960 if large else 330)
             if data:
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
             else:
@@ -1330,7 +1341,8 @@ footer { margin-top:28px; }
 .hero img { width:100%; height:100%; object-fit:cover; display:block; }
 .tag { position:absolute; left:10px; bottom:10px; padding:2px 10px; border-radius:8px; background:rgba(8,16,12,.74); color:#fff; font-size:14px; font-weight:600; line-height:1.5; }
 .blank { display:grid; place-items:center; height:100%; padding:8px; color:var(--soft); font-size:15px; font-weight:400; }
-.thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; padding:6px 6px 0; }
+img.wait { opacity:0; }          /* no broken picture while it loads or is tried again */
+.thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,96px); justify-content:start; gap:6px; padding:6px 6px 0; }
 .thumbs button { position:relative; min-height:0; padding:0; border:0; border-radius:10px; aspect-ratio:1; max-height:96px; overflow:hidden; background:var(--empty); width:100%; }
 .thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
 .thumbs span { position:absolute; left:0; right:0; bottom:0; padding:10px 2px 2px; background:linear-gradient(transparent,rgba(6,12,9,.82)); color:#fff; font-size:12px; font-weight:600; line-height:1.3; }
@@ -1704,7 +1716,7 @@ const upper = s => s.charAt(0).toUpperCase() + s.slice(1);
 let toastEnd = 0;
 function toast(text) { $("toast").textContent = text; $("toast").hidden = false; clearTimeout(toastEnd); toastEnd = setTimeout(() => $("toast").hidden = true, 5000); }
 
-// ---- The guide: 60 common trees with facts and hand-picked pictures ----
+// ---- The guide: trees with facts and hand-picked pictures ----
 const G = new Map();
 let guideLoad = null;
 function loadGuide() {
@@ -1908,10 +1920,12 @@ function pictures(tree, extra) {
   }
   return sets;
 }
-// Loads a picture. Wikimedia sometimes refuses one for a moment, so it tries again
-// before giving up.
+// Loads a picture. Wikimedia often refuses phones on a mobile network, so then the
+// server is asked to fetch it, and both are tried again before giving up.
 function load(img, photo, size, giveUp) {
-  const steps = [[0, photo[size] || photo.small], [0, photo.small], [2500, photo.small], [7000, photo.small]].filter((x, i, a) => i !== 1 || x[1] !== a[0][1]);
+  const own = photo.id ? "/photo/" + photo.id : "", big = own && own + "/960";
+  const places = [...new Set({ small: [photo.small, own, photo.medium], medium: [photo.medium, big, photo.small, own], large: [photo.large, photo.medium, big, photo.small, own] }[size])].filter(Boolean);
+  const last = own || photo.small, steps = [...places.map(url => [0, url]), [3000, last], [9000, last]];
   const turn = img.turn = {};      // a newer picture in the same place ends older tries
   let at = 0;
   img.referrerPolicy = "no-referrer";
@@ -1920,6 +1934,8 @@ function load(img, photo, size, giveUp) {
     if (++at >= steps.length) return giveUp && giveUp();
     setTimeout(() => { if (img.turn === turn) img.src = steps[at][1]; }, steps[at][0]);
   };
+  img.classList.add("wait");
+  img.onload = () => img.classList.remove("wait");
   img.src = steps[0][1];
 }
 // Puts the first picture that loads into a button.
@@ -1953,7 +1969,7 @@ function media(tree, own) {
     row.replaceChildren(...filled.map(slot => {
       const b = button(null, null, () => { picked = true; show(slot); }), img = el("img");
       b.dataset.slot = slot; b.setAttribute("aria-label", label(slot));
-      const next = () => load(img, sets[slot][0], "small", () => { sets[slot].shift(); if (sets[slot].length) next(); else { b.remove(); if (shownSlot === slot) show(filled.find(s => sets[s].length) || slot); } });
+      const list = sets[slot].slice(), next = () => load(img, list[0], "small", () => { list.shift(); if (list.length) next(); });
       img.alt = ""; next();
       b.append(img, el("span", label(slot)));
       return b;
@@ -2643,12 +2659,35 @@ $("viewer").onclose = () => { $("vimg").turn = null; $("vimg").removeAttribute("
 // ---- Moving between the pages ----
 const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "quiz", "play", "score", "settings"], places = {};
 let shown = "";
+// A page that stays open for days gets the new version by itself, at a moment
+// when nothing would be lost.
+let newer = "", checked = Date.now();
+const calm = () => !busy && !$("viewer").open && (!photos.length || (current && current.saved)) && !(game && game.now && shown === "play");
+function renew() {
+  let done = "";
+  try { done = sessionStorage.getItem("treeid-new"); sessionStorage.setItem("treeid-new", newer); } catch { return false; }
+  if (done === newer) return false;               // already tried
+  location.reload();
+  return true;
+}
+async function checkVersion() {
+  if (document.hidden || Date.now() - checked < 60000) return;
+  checked = Date.now();
+  try {
+    const reply = await fetch("/version", { cache: "no-store" });
+    if (reply.ok) newer = (await reply.json()).version;
+  } catch { return; }
+  if (newer !== "__VERSION__" && calm() && ["home", "library", "guide", "quiz", "settings"].includes(shown)) renew();
+}
+document.addEventListener("visibilitychange", checkVersion);
 function go(name) { if (location.hash === "#" + name) route(); else location.hash = name; }
 function route() {
   let name = location.hash.slice(1);
   if (!VIEWS.includes(name) || (name === "result" && !current) || (name === "compare" && !duel) || (name === "tree" && !opened)) name = "home";
   if ((name === "play" && !(game && game.now)) || (name === "score" && !(game && game.log.length))) name = "quiz";
   if ($("viewer").open) $("viewer").close();
+  if (newer && newer !== "__VERSION__" && ["library", "guide", "quiz", "settings"].includes(name) && calm() && renew()) return;
+  checkVersion();
   if (shown) places[shown] = scrollY;
   const same = name === shown;
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
@@ -3014,7 +3053,7 @@ buddleja davidii|Butterfly bush|Buddleia|1-4|I|0|Long and narrow, white felt bel
 abies alba|19997705|105340199,19999903,186124784|5971058,115944890,2333999|14687333,43309645
 picea abies|17257784|6814163,147345,42801589|68497774,68497775,68497773|25635192,18474058,18474045
 larix decidua|35465820,14621133,16084969|68506054,220175,68506055|727694,1196440|8453843,8244291,12366429
-pinus sylvestris|19946919,3587739,36099454|71792620,4242389,7745860|5761430,181987945|9090366,23203199
+pinus sylvestris|19946919,3587739,36099454|71792620,4242389,7745860|94870782,181987945,61643189|9090366,23203199
 pinus cembra|63559600,3108671,70383538|116966754,203554771|10878901|116906263,192592212
 pinus nigra|12899563,765798|1805113,47846597,2564843|81819245,81812975|52426772,2068729,37748460
 pseudotsuga menziesii|5069363|131643530,734804,131643469|5629433|78179203,1524849,115683235

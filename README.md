@@ -53,7 +53,8 @@ Each service counts by how much it recognised in the photo, so one that saw near
 can't pull down the other.
 
 The server fetches the main pictures of the guide from Wikimedia once, slowly, and keeps a
-temporary copy. The library and the quiz progress stay on each device.
+temporary copy. It also fetches the others for a phone that Wikimedia refuses, which is common
+on mobile networks. The library and the quiz progress stay on each device.
 
 ## Credits
 

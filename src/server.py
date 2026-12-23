@@ -460,38 +460,43 @@ def merge_names(*lists):
 
 # Wikimedia refuses pictures that are asked for too fast. So this program fetches the
 # first picture of every part slowly, keeps it in a temporary folder and serves it itself.
-# Phones ask Wikimedia for the others.
-album = {"photos": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
+# Phones ask Wikimedia for the others. On a mobile network many people share one address,
+# so Wikimedia often refuses a phone: then this program fetches that picture for it.
+album = {"photos": {}, "seen": {}, "asked": 0.0, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
 PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
-fetching = threading.BoundedSemaphore(2)
+fetching = threading.BoundedSemaphore(4)
 
 
 def first_photos(slot):
     return [entry["files"][slot][0] for entry in GUIDE.values() if entry["files"][slot]]
 
 
-def photo_file(wanted, tries=2):
-    """The bytes of a picture of the guide, by its number, or None."""
+def photo_file(wanted, width=330, tries=2):
+    """The bytes of a picture, by its number, or None. Only pictures that this program
+    showed before can be asked for, and only the small main ones of the guide are kept."""
     path = PHOTO_FOLDER / (wanted + ".jpg")
-    if path.is_file():
+    if width == 330 and path.is_file():
         return path.read_bytes()
-    if wanted not in album["photos"]:
+    photo = album["photos"].get(wanted) or album["seen"].get(wanted)
+    if not photo:
         return None
-    with fetching:
-        for attempt in range(tries):
-            if path.is_file():
-                return path.read_bytes()
-            request = urllib.request.Request(album["photos"][wanted]["source"], headers={"User-Agent": AGENT})
+    data = None
+    for attempt in range(tries):
+        with fetching:
+            request = urllib.request.Request(photo["medium"].replace("/960px-", "/%dpx-" % width),
+                                             headers={"User-Agent": AGENT})
             try:
                 with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
-                    data = reply.read(3_000_000)
+                    data = reply.read(6_000_000)
                 break
             except OSError as err:          # 429 means: too fast
                 if attempt + 1 == tries:
                     print("No picture %s: %s" % (wanted, err))
                     return None
-                time.sleep(4 * (attempt + 1))
+        time.sleep((1.5 if tries == 2 else 4) * (attempt + 1))
+    if width != 330 or not any(wanted in first_photos(slot) for slot in SLOTS):
+        return data
     try:
         PHOTO_FOLDER.mkdir(exist_ok=True)
         if shutil.disk_usage(PHOTO_FOLDER).free > KEEP_FREE + len(data):
@@ -514,7 +519,7 @@ def gather_photos():
         for number in first_photos(slot):
             path = PHOTO_FOLDER / (number + ".jpg")
             if not path.is_file():
-                photo_file(number, 4)
+                photo_file(number, tries=4)
                 if not path.is_file() and PHOTO_FOLDER.is_dir() and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE * 1.1:
                     return print("No room for more pictures of the guide. The others come from Wikimedia.")
                 time.sleep(PHOTO_PAUSE)
@@ -545,7 +550,7 @@ def guide_answer():
             for key, entry in GUIDE.items():
                 sets = {}
                 for slot, numbers in entry["files"].items():
-                    sets[slot] = [{k: v for k, v in photos[n].items() if k != "source"} for n in numbers if n in photos]
+                    sets[slot] = [dict(photos[n]) for n in numbers if n in photos]
                     if sets[slot] and numbers[0] in photos:
                         sets[slot][0]["small"] = "/photo/" + numbers[0]
                 guide.append({**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets})
@@ -599,10 +604,14 @@ def read_photo(page):
     plain = lambda f: html.unescape(re.sub(r"<[^>]+>", "", meta.get(f, {}).get("value", ""))).strip()
     author = " ".join(plain("Artist").split())[:60] or "Unknown author"
     medium = info["thumburl"].split("?")[0]
-    return {"small": medium.replace("/960px-", "/500px-"), "medium": medium,
+    photo = {"id": str(page.get("pageid", "")), "small": medium.replace("/960px-", "/500px-"), "medium": medium,
             "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
             "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
             "page": info["descriptionurl"]}
+    if len(album["seen"]) > 5000:
+        album["seen"].clear()
+    album["seen"][photo["id"]] = photo
+    return photo
 
 
 def named_photos(names):
@@ -616,8 +625,7 @@ def numbered_photos(numbers):
     """Looks up pictures by their page number, which stays when a file is renamed."""
     answer = commons(post=True, pageids="|".join(numbers), **IMAGE_INFO)
     photos = {str(page.get("pageid")): read_photo(page) for page in answer.get("pages", [])}
-    return {number: {**photo, "source": photo["medium"].replace("/960px-", "/330px-")}
-            for number, photo in photos.items() if photo}
+    return {number: photo for number, photo in photos.items() if photo}
 
 
 def search_photos(slot, genus="", **query):
@@ -863,8 +871,11 @@ class Handler(BaseHTTPRequestHandler):
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
         elif not self.allowed():
             self.send_json(401, {"error": "login"})
-        elif re.fullmatch(r"/photo/\d{1,12}", path):
-            data = photo_file(path[7:])
+        elif path == "/version":
+            self.send_json(200, {"version": version(OWN_FILE)})
+        elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
+            number, large = path[7:].partition("/")[::2]
+            data = photo_file(number, 960 if large else 330)
             if data:
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
             else:
