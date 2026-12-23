@@ -1,0 +1,57 @@
+# Tree ID on TrueNAS, reachable from the internet through Tailscale Funnel.
+#
+# Change these before you save:
+#   1. TS_AUTHKEY    a one-off auth key from the Tailscale admin console
+#   2. ACCESS_CODE   the code your family types in, at least 10 characters
+#                    (letters, numbers and hyphens only)
+#   3. /mnt/POOL/tree-id    the folder on your server (it appears twice)
+#
+# Only this app is published. No port is opened on the server itself.
+
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: "PASTE-AUTH-KEY-HERE"
+      TS_HOSTNAME: "tree-id"
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: "/var/lib/tailscale"
+      TS_SERVE_CONFIG: "/config/funnel.json"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - /mnt/POOL/tree-id/funnel:/config:ro
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    image: python:3.13-slim
+    restart: unless-stopped
+    network_mode: "service:tailscale"
+    depends_on:
+      tailscale:
+        condition: service_started
+        restart: true
+    command: ["python", "/app/tree_app.py"]
+    environment:
+      TREE_ID_SERVER: "1"
+      ACCESS_CODE: "change-this-code"
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /mnt/POOL/tree-id/app:/app:ro
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/icon.png', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  tailscale-state:

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tree ID</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tree ID">
+<style>
+:root { color-scheme:light dark; --bg:#e9eee9; --card:#fbfdfb; --ink:#14201a; --soft:#526158; --line:#8fa096; --main:#17573f; --onmain:#fff; --bad:#9c2f1b; }
+@media (prefers-color-scheme:dark) { :root { --bg:#111814; --card:#1a231e; --ink:#e7eee9; --soft:#a0b0a6; --line:#64766c; --main:#86cfa9; --onmain:#0c2218; --bad:#f2917b; } }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100dvh; display:grid; place-items:center; padding:24px 16px; background:var(--bg); color:var(--ink); font:17px/1.5 system-ui,-apple-system,sans-serif; }
+form { width:100%; max-width:380px; }
+img { width:72px; height:72px; border-radius:16px; display:block; }
+h1 { font-size:28px; line-height:1.2; margin:18px 0 6px; }
+p { margin:0; color:var(--soft); }
+label { display:block; font-weight:600; margin:22px 0 6px; }
+input { width:100%; min-height:50px; padding:10px 14px; font:inherit; color:inherit; background:var(--card); border:1.5px solid var(--line); border-radius:12px; }
+button { width:100%; min-height:50px; margin-top:12px; border:0; border-radius:12px; background:var(--main); color:var(--onmain); font:600 17px system-ui,-apple-system,sans-serif; cursor:pointer; }
+button:disabled { opacity:.5; }
+:focus-visible { outline:3px solid var(--main); outline-offset:2px; }
+#status { min-height:26px; margin-top:12px; color:var(--bad); }
+</style>
+</head>
+<body>
+<form id="form">
+  <img src="/icon.png" alt="">
+  <h1>Tree ID</h1>
+  <p id="hint"></p>
+  <label for="code" id="label"></label>
+  <input id="code" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <button id="open"></button>
+  <p id="status" role="status"></p>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+let lang = (navigator.language || "").toLowerCase().startsWith("it") ? "it" : "en";
+try { lang = (JSON.parse(localStorage.getItem("treeid")) || {}).lang || lang; } catch {}
+const T = lang === "it"
+  ? { hint: "Inserisci il codice di famiglia. Questo dispositivo lo ricorda.", label: "Codice di accesso", open: "Apri", offline: "Nessuna connessione. Riprova.",
+      wrong: "Il codice non è giusto.", many: "Troppi codici sbagliati. Aspetta 15 minuti e riprova." }
+  : { hint: "Enter the family code. This device remembers it.", label: "Access code", open: "Open", offline: "No connection. Try again.",
+      wrong: "That's not the right code.", many: "Too many wrong codes. Wait 15 minutes and try again." };
+document.documentElement.lang = lang;
+for (const id of ["hint", "label", "open"]) $(id).textContent = T[id];
+async function enter(code) {
+  $("open").disabled = true; $("status").textContent = "";
+  try {
+    const reply = await fetch("/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+    if (reply.ok) return location.replace("/");
+    $("status").textContent = T[(await reply.json()).error] || T.wrong;
+  } catch { $("status").textContent = T.offline; }
+  $("open").disabled = false;
+}
+$("form").onsubmit = e => { e.preventDefault(); enter($("code").value); };
+// A link ending in #code=... opens the app in one tap. Browsers don't put that part in the request.
+const match = location.hash.match(/^#code=(.+)$/);
+if (match) {
+  history.replaceState(null, "", "/");
+  try { $("code").value = decodeURIComponent(match[1]); enter($("code").value); } catch {}
+}
+</script>
+</body>
+</html>

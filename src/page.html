@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tree ID</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tree ID">
+<meta name="theme-color" content="#e9eee9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111814" media="(prefers-color-scheme: dark)">
+<script>
+// Before anything is drawn: the saved choices of this device.
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem("treeid")) || {}; } catch {}
+const prefs = Object.assign({ lang: (navigator.language || "").toLowerCase().startsWith("it") ? "it" : "en", theme: "auto", grows: "planted", scores: true }, saved);
+document.documentElement.lang = prefs.lang;
+document.documentElement.dataset.theme = prefs.theme;
+</script>
+<style>
+:root { color-scheme:light dark; --bg:#e9eee9; --card:#fbfdfb; --ink:#14201a; --soft:#526158; --line:#cbd6cd; --main:#17573f; --onmain:#fff; --doubt:#7a4a00; --doubtbg:#fbecc9; --bad:#9c2f1b; --empty:#dfe6df; --pick:#fbfdfb; }
+:root[data-theme=light] { color-scheme:light; }
+:root[data-theme=dark] { color-scheme:dark; --bg:#111814; --card:#1a231e; --ink:#e7eee9; --soft:#a0b0a6; --line:#33413a; --main:#86cfa9; --onmain:#0c2218; --doubt:#f3cd84; --doubtbg:#3a2d12; --bad:#f2917b; --empty:#25302a; --pick:#4a5f53; }
+@media (prefers-color-scheme:dark) { :root[data-theme=auto] { --bg:#111814; --card:#1a231e; --ink:#e7eee9; --soft:#a0b0a6; --line:#33413a; --main:#86cfa9; --onmain:#0c2218; --doubt:#f3cd84; --doubtbg:#3a2d12; --bad:#f2917b; --empty:#25302a; --pick:#4a5f53; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.5 system-ui,-apple-system,sans-serif; -webkit-text-size-adjust:100%; }
+main { max-width:640px; margin:0 auto; padding:calc(20px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom)); }
+h1,h2,h3,p { margin:0; }
+h1 { font-size:28px; line-height:1.2; }
+.soft { color:var(--soft); font-size:15px; }
+.latin { font-family:ui-serif,"New York",Georgia,serif; font-style:italic; }
+a { color:var(--main); }
+[hidden] { display:none !important; }
+:focus-visible { outline:3px solid var(--main); outline-offset:2px; }
+
+button,.button { display:inline-flex; align-items:center; justify-content:center; min-height:50px; padding:10px 18px; border:1.5px solid var(--main); border-radius:12px; background:transparent; color:var(--main); font:600 17px/1.2 system-ui,-apple-system,sans-serif; cursor:pointer; text-align:center; }
+.button:focus-within { outline:3px solid var(--main); outline-offset:2px; }
+.solid { background:var(--main); color:var(--onmain); }
+button:disabled { opacity:.45; cursor:default; }
+.pick { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+.pick input { position:absolute; width:1px; height:1px; opacity:0; }
+.wide { width:100%; margin-top:16px; }
+
+#thumbs { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:14px; }
+#thumbs button { position:relative; min-height:0; padding:0; border:0; aspect-ratio:1; border-radius:10px; overflow:hidden; }
+#thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
+#thumbs span { position:absolute; right:4px; top:4px; width:22px; height:22px; border-radius:50%; background:rgba(0,0,0,.65); color:#fff; font:600 15px/22px system-ui; }
+
+fieldset { border:0; padding:0; margin:18px 0 0; }
+legend { padding:0; font-weight:600; margin-bottom:8px; }
+.choice { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; background:var(--empty); border-radius:12px; }
+.choice label { position:relative; display:flex; align-items:center; justify-content:center; min-height:44px; padding:4px 8px; border-radius:9px; font-size:16px; text-align:center; cursor:pointer; }
+.choice input { position:absolute; opacity:0; }
+.choice label:has(:checked) { background:var(--pick); font-weight:600; box-shadow:0 1px 3px rgba(0,0,0,.18); }
+.choice label:focus-within { outline:3px solid var(--main); }
+#place { margin-top:10px; }
+#coords { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
+#coords label { font-size:15px; }
+#coords input { width:100%; min-height:46px; padding:8px 12px; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; }
+
+#status { margin-top:14px; min-height:24px; }
+.bad { color:var(--bad); }
+#result { margin-top:26px; scroll-margin-top:16px; }
+.verdict { padding:14px 16px; border-radius:14px; background:var(--card); border:1px solid var(--line); }
+.verdict.doubt { background:var(--doubtbg); border-color:transparent; color:var(--doubt); }
+.verdict h2 { font-size:20px; line-height:1.3; }
+.verdict p { margin-top:4px; font-size:16px; }
+
+.tree { margin-top:16px; background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+.head { padding:16px 16px 12px; }
+.head h3 { font-size:25px; line-height:1.2; overflow-wrap:anywhere; }
+.head .latin { font-size:20px; line-height:1.3; }
+.scores { display:grid; grid-template-columns:auto 1fr auto; gap:4px 12px; align-items:center; margin-top:12px; font-size:15px; }
+.bar { height:8px; border-radius:4px; background:var(--empty); overflow:hidden; }
+.bar i { display:block; height:100%; background:var(--main); }
+.none { grid-column:2 / 4; color:var(--soft); }
+.photos { display:grid; grid-template-columns:1fr 1fr; gap:2px; }
+.photos button { position:relative; min-height:0; padding:0; border:0; border-radius:0; aspect-ratio:4/3; background:var(--empty); overflow:hidden; }
+.photos button:disabled { opacity:1; }
+.photos img { width:100%; height:100%; object-fit:cover; display:block; }
+.photos span { position:absolute; left:8px; bottom:8px; padding:2px 9px; border-radius:7px; background:rgba(8,16,12,.72); color:#fff; font-size:14px; font-weight:600; }
+.photos em { position:absolute; inset:0 0 34px; display:grid; place-items:center; font-style:normal; font-weight:400; font-size:15px; color:var(--soft); }
+.about { padding:14px 16px 18px; }
+.about h4 { margin:0 0 4px; font-size:17px; }
+.about p { font-size:16px; }
+.about .soft { margin-top:6px; }
+details { margin-top:18px; }
+summary { min-height:44px; display:flex; align-items:center; cursor:pointer; font-weight:600; }
+summary::before { content:"+"; width:22px; font-size:20px; color:var(--main); }
+details[open] summary::before { content:"–"; }
+.lists { display:grid; grid-template-columns:1fr 1fr; gap:16px; font-size:15px; }
+.lists ol { margin:4px 0 0; padding-left:20px; }
+footer { margin-top:28px; }
+
+.top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.icon { flex:none; width:46px; min-height:46px; padding:0; border-color:var(--line); }
+.icon svg { width:24px; height:24px; }
+#settings { background:var(--bg); color:var(--ink); overflow:auto; }
+#settings .in { max-width:640px; margin:0 auto; padding:calc(20px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom)); }
+#settings h2 { font-size:28px; line-height:1.2; }
+#sclose { min-height:46px; }
+.choice.three { grid-template-columns:1fr 1fr 1fr; }
+.switch { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:50px; margin-top:18px; cursor:pointer; }
+.switch b { display:block; font-weight:600; }
+.switch input { appearance:none; -webkit-appearance:none; flex:none; width:52px; height:32px; margin:0; border-radius:16px; background:#8b998f; position:relative; cursor:pointer; }
+.switch input::after { content:""; position:absolute; left:3px; top:3px; width:26px; height:26px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.35); transition:transform .15s; }
+.switch input:checked { background:var(--main); }
+.switch input:checked::after { transform:translateX(20px); }
+.facts { margin:26px 0 0; padding-top:16px; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr auto; gap:8px 16px; font-size:16px; }
+.facts dt { color:var(--soft); }
+.facts dd { margin:0; text-align:right; }
+
+dialog { width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; }
+#viewer { background:#0a0f0c; color:#fff; }
+#viewer[open] { display:grid; grid-template-rows:auto 1fr auto; }
+#viewer button { border:0; color:#fff; }
+dialog .barline { display:flex; justify-content:space-between; align-items:center; padding:calc(6px + env(safe-area-inset-top)) 8px 6px 16px; font-weight:600; }
+dialog img { width:100%; height:100%; min-height:0; object-fit:contain; }
+dialog .foot { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:4px; padding:6px 4px calc(10px + env(safe-area-inset-bottom)); }
+dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:anywhere; }
+@media (prefers-reduced-motion:no-preference) { .tree,.verdict { animation:in .3s ease-out; } @keyframes in { from { opacity:0; transform:translateY(8px); } } }
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+  <h1 data-t="title"></h1>
+  <button class="icon" id="sopen" data-label="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button>
+</div>
+<p class="soft" style="margin-top:6px"><strong data-t="intro1"></strong> <span data-t="intro2"></span></p>
+
+<div class="pick">
+  <label class="button"><span data-t="take"></span><input id="camera" type="file" accept="image/*" capture="environment"></label>
+  <label class="button"><span data-t="choose"></span><input id="library" type="file" accept="image/*" multiple></label>
+</div>
+<div id="thumbs"></div>
+
+<fieldset>
+  <legend data-t="grows"></legend>
+  <div class="choice">
+    <label><input type="radio" name="grows" value="planted" checked><span data-t="planted"></span></label>
+    <label><input type="radio" name="grows" value="wild"><span data-t="wild"></span></label>
+  </div>
+</fieldset>
+<div id="place" hidden>
+  <p class="soft" id="placetext"></p>
+  <button id="locate" hidden style="margin-top:8px" data-t="locate"></button>
+  <div id="coords" hidden>
+    <label><span data-t="lat"></span><input id="lat" inputmode="decimal" autocomplete="off" placeholder="46.0037"></label>
+    <label><span data-t="lon"></span><input id="lon" inputmode="decimal" autocomplete="off" placeholder="8.9511"></label>
+  </div>
+</div>
+
+<button id="go" class="solid wide" disabled data-t="go"></button>
+<p id="status" class="soft" role="status"></p>
+
+<div id="result" hidden></div>
+
+<footer class="soft"><span data-t="credit"></span> <a href="https://florid.ch/">FlorID</a> (WSL, InfoFlora), <a href="https://my.plantnet.org/">Pl@ntNet API</a>. <span data-t="warning"></span></footer>
+</main>
+
+<dialog id="settings" aria-labelledby="stitle"><div class="in">
+  <div class="top"><h2 id="stitle" data-t="settings"></h2><button id="sclose" data-t="done"></button></div>
+  <fieldset><legend data-t="language"></legend><div class="choice">
+    <label><input type="radio" name="lang" value="it"><span lang="it">Italiano</span></label>
+    <label><input type="radio" name="lang" value="en"><span lang="en">English</span></label>
+  </div></fieldset>
+  <fieldset><legend data-t="look"></legend><div class="choice three">
+    <label><input type="radio" name="theme" value="auto"><span data-t="auto"></span></label>
+    <label><input type="radio" name="theme" value="light"><span data-t="light"></span></label>
+    <label><input type="radio" name="theme" value="dark"><span data-t="dark"></span></label>
+  </div></fieldset>
+  <fieldset><legend data-t="usual"></legend><div class="choice">
+    <label><input type="radio" name="usual" value="planted"><span data-t="planted"></span></label>
+    <label><input type="radio" name="usual" value="wild"><span data-t="wild"></span></label>
+  </div></fieldset>
+  <label class="switch"><span><b data-t="scores"></b><span class="soft" data-t="scores2"></span></span><input type="checkbox" id="pscores" role="switch"></label>
+  <dl class="facts"><dt data-t="left"></dt><dd id="left"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+  <p class="soft" style="margin-top:16px" data-t="device"></p>
+</div></dialog>
+
+<dialog id="viewer">
+  <div class="barline"><span id="vtitle"></span><button id="vclose" data-t="close"></button></div>
+  <img id="vimg" alt="">
+  <div class="foot"><button id="vprev" data-label="prev">‹</button><a id="vcredit" target="_blank" rel="noopener"></a><button id="vnext" data-label="next">›</button></div>
+</dialog>
+
+<script>
+const MAX_BASE64 = 1390124;        // largest photo the services accept
+const SLOTS = ["tree", "bark", "leaf", "fruit"];
+const TEXT = {
+en: {
+  title: "Which tree is this?", intro1: "Start with one leaf, close up, filling the picture.",
+  intro2: "Then add a fruit, the trunk or the whole tree if you can, up to 5 photos. In winter, use a fallen leaf from under the tree.",
+  take: "Take photo", choose: "Choose photos", grows: "How does it grow?", planted: "Planted or not sure", wild: "Wild, in Switzerland",
+  locate: "Use my position", lat: "Latitude", lon: "Longitude", go: "Identify tree",
+  credit: "Identified with the help of", warning: "Your photos are sent to both. Never eat anything based on this result.",
+  settings: "Settings", done: "Done", language: "Language", look: "Appearance", auto: "Automatic", light: "Light", dark: "Dark",
+  usual: "Usual choice for “How does it grow?”", scores: "Show scores", scores2: "The percentages from Pl@ntNet and FlorID",
+  left: "Identifications left today", unknown: "Shown after a photo", version: "Version", device: "These choices apply to this device only.",
+  close: "Close", prev: "Previous photo", next: "Next photo", remove: n => "Remove photo " + n,
+  preparing: "Preparing photos…", asking: "Asking Pl@ntNet and FlorID…", five: "Only 5 photos fit, so the rest were left out.",
+  small: "One photo is quite small, so the result may be poor. A larger one works better.",
+  cantopen: "One photo can't be opened here. Save it as JPEG and try again.", cantshrink: "One photo could not be made small enough.",
+  placeme: "Using your position.", placephoto: "Using the place saved in your photo.",
+  placenone: "Where the tree grows helps FlorID. Your photos have no place saved.",
+  placetype: "Where the tree grows helps FlorID. Your photos have no place saved, so type it here or leave it empty.",
+  noposition: "Your position isn't available. You can go on without it.", badplace: "Check the latitude and longitude, or leave both empty.",
+  offline: "No connection to the app. Check your internet, then try again.",
+  tree: "Whole tree", bark: "Trunk", leaf: "Leaves", fruit: "Fruits", nopicture: "No picture found", loading: "Loading…",
+  none: "No tree found", noneboth: "Neither service gave an answer.", nonetip: "Try a sharper photo with the leaf or trunk filling the picture.",
+  weak: many => "I can't tell from " + (many ? "these photos" : "this photo"),
+  weakleaf: "Try a sharper photo of one flat leaf in good light, or add a fruit or the trunk.",
+  weakfar: "The leaves are too small to recognise. Take a close-up of one leaf, filling the picture.",
+  surealone: "Good match, from one service", surealone2: "Only one service answered, so nothing confirms it.",
+  surepn: "Good match", surepn2: "This rests on Pl@ntNet alone: FlorID doesn't know this species.", sure: "Both services agree",
+  genus1: "Probably a ", genus2: ", exact species uncertain", genus3: "Both services point to this genus.",
+  unsure: "Not sure yet", unsurealone: "Only one service answered, and it isn't confident.", unsureboth: "The services don't clearly agree.",
+  tipcompare: "Compare the pictures below with your tree.", tipleaf: "A close-up of a leaf would help most. Add one and try again.",
+  tipfruit: "If it has fruits or flowers, add a close-up and try again.", tipangle: "Compare the pictures below, or add a photo from another angle.",
+  addphoto: "Add a close-up photo", guesses: "Show the best guesses anyway", each: "What each service said", noanswer: "No answer",
+  notknown: "doesn't know this species", notsuggested: "didn't suggest it", under: "under 1%",
+  also: "Also called ", about: "About this tree", nodescription: "No description found yet.", from: "From ", inenglish: " (in English)",
+  aboutfailed: "The description couldn't be loaded.", photo: "Photo: ", of: " of ",
+  errors: { certificate: "its certificate couldn't be checked", unreachable: "it couldn't be reached", unreadable: "it sent an unreadable answer",
+    key: "it refused the key", limit: "too many requests, try again later", "no key": "there is no key in settings.json yet",
+    "no plant": "it didn't recognise a plant in the photo", large: "The photos are too large together.",
+    busy: "The app is busy. Try again in a minute.", request: "Something in the photos or answers couldn't be read." },
+  httperror: n => "it answered with error " + n,
+},
+it: {
+  title: "Che albero è?", intro1: "Inizia con una foglia da vicino, che riempia la foto.",
+  intro2: "Poi aggiungi, se puoi, un frutto, il tronco o l'albero intero, fino a 5 foto. In inverno usa una foglia caduta sotto l'albero.",
+  take: "Scatta foto", choose: "Scegli foto", grows: "Come cresce?", planted: "Piantato o non so", wild: "Selvatico, in Svizzera",
+  locate: "Usa la mia posizione", lat: "Latitudine", lon: "Longitudine", go: "Riconosci l'albero",
+  credit: "Riconoscimento con l'aiuto di", warning: "Le foto vengono inviate a entrambi. Non mangiare mai nulla in base a questo risultato.",
+  settings: "Impostazioni", done: "Fatto", language: "Lingua", look: "Aspetto", auto: "Automatico", light: "Chiaro", dark: "Scuro",
+  usual: "Scelta abituale per «Come cresce?»", scores: "Mostra i punteggi", scores2: "Le percentuali di Pl@ntNet e FlorID",
+  left: "Riconoscimenti rimasti oggi", unknown: "Visibile dopo una foto", version: "Versione", device: "Queste scelte valgono solo per questo dispositivo.",
+  close: "Chiudi", prev: "Foto precedente", next: "Foto successiva", remove: n => "Togli la foto " + n,
+  preparing: "Preparo le foto…", asking: "Chiedo a Pl@ntNet e FlorID…", five: "Ci stanno solo 5 foto, le altre sono state escluse.",
+  small: "Una foto è piuttosto piccola e il risultato può essere scarso. Meglio una più grande.",
+  cantopen: "Una foto non si apre qui. Salvala in JPEG e riprova.", cantshrink: "Non è stato possibile ridurre abbastanza una foto.",
+  placeme: "Uso la tua posizione.", placephoto: "Uso il luogo salvato nella foto.",
+  placenone: "Sapere dove cresce l'albero aiuta FlorID. Le tue foto non contengono il luogo.",
+  placetype: "Sapere dove cresce l'albero aiuta FlorID. Le tue foto non contengono il luogo: scrivilo qui o lascia vuoto.",
+  noposition: "La posizione non è disponibile. Puoi continuare senza.", badplace: "Controlla latitudine e longitudine, oppure lasciale vuote.",
+  offline: "Nessuna connessione con l'app. Controlla internet e riprova.",
+  tree: "Albero intero", bark: "Tronco", leaf: "Foglie", fruit: "Frutti", nopicture: "Nessuna foto trovata", loading: "Carico…",
+  none: "Nessun albero riconosciuto", noneboth: "Nessuno dei due servizi ha risposto.",
+  nonetip: "Prova con una foto più nitida, in cui la foglia o il tronco riempia l'immagine.",
+  weak: many => many ? "Da queste foto non riesco a capirlo" : "Da questa foto non riesco a capirlo",
+  weakleaf: "Prova con una foto più nitida di una sola foglia ben distesa e con buona luce, oppure aggiungi un frutto o il tronco.",
+  weakfar: "Le foglie sono troppo piccole per riconoscerle. Fotografa una foglia da vicino, che riempia l'immagine.",
+  surealone: "Buona corrispondenza, da un solo servizio", surealone2: "Ha risposto un solo servizio, quindi manca una conferma.",
+  surepn: "Buona corrispondenza", surepn2: "Si basa solo su Pl@ntNet: FlorID non conosce questa specie.", sure: "I due servizi sono d'accordo",
+  genus1: "Probabilmente un ", genus2: ", specie esatta incerta", genus3: "Entrambi i servizi indicano questo genere.",
+  unsure: "Non c'è ancora certezza", unsurealone: "Ha risposto un solo servizio, e senza molta sicurezza.", unsureboth: "I servizi non sono chiaramente d'accordo.",
+  tipcompare: "Confronta le immagini qui sotto con il tuo albero.", tipleaf: "Aiuterebbe soprattutto una foglia da vicino. Aggiungila e riprova.",
+  tipfruit: "Se ha frutti o fiori, aggiungi una foto da vicino e riprova.", tipangle: "Confronta le immagini qui sotto o aggiungi una foto da un altro angolo.",
+  addphoto: "Aggiungi una foto da vicino", guesses: "Mostra comunque le ipotesi migliori", each: "Cosa ha detto ogni servizio", noanswer: "Nessuna risposta",
+  notknown: "non conosce questa specie", notsuggested: "non l'ha proposta", under: "meno dell'1%",
+  also: "Detto anche ", about: "Informazioni", nodescription: "Ancora nessuna descrizione.", from: "Da ", inenglish: " (in inglese)",
+  aboutfailed: "Non è stato possibile caricare la descrizione.", photo: "Foto: ", of: " di ",
+  errors: { certificate: "non è stato possibile verificare il suo certificato", unreachable: "non è raggiungibile", unreadable: "ha dato una risposta illeggibile",
+    key: "ha rifiutato la chiave", limit: "troppe richieste, riprova più tardi", "no key": "manca la chiave in settings.json",
+    "no plant": "non ha riconosciuto una pianta nella foto", large: "Le foto insieme sono troppo grandi.",
+    busy: "L'app è occupata. Riprova tra un minuto.", request: "Qualcosa nelle foto o nelle risposte non si è potuto leggere." },
+  httperror: n => "ha risposto con l'errore " + n,
+} };
+let T = TEXT[prefs.lang] || TEXT.en;
+const explain = code => T.errors[code] || (/^http \d+$/.test(code) ? T.httperror(code.slice(5)) : T.errors.request);
+const $ = id => document.getElementById(id);
+let photos = [], position = null, busy = false, last = null, left = null;
+
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : "soft"; };
+const percent = x => x >= .995 ? "99%" : x >= .01 ? Math.round(x * 100) + "%" : T.under;
+const upper = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ---- Photos ----
+// Reads the date and place a camera stores inside a JPEG.
+function readExif(buffer) {
+  try {
+    const v = new DataView(buffer);
+    if (v.getUint16(0) !== 0xFFD8) return {};
+    let at = 2;
+    while (v.getUint16(at) !== 0xFFE1 || v.getUint32(at + 4) !== 0x45786966) {
+      if (v.getUint8(at) !== 0xFF || v.getUint16(at) === 0xFFDA) return {};
+      at += 2 + v.getUint16(at + 2);
+    }
+    const t = at + 10, le = v.getUint16(t) === 0x4949;
+    const u16 = o => v.getUint16(t + o, le), u32 = o => v.getUint32(t + o, le);
+    const tags = o => { const m = {}; for (let i = 0, n = u16(o); i < n; i++) m[u16(o + 2 + i * 12)] = o + 2 + i * 12; return m; };
+    const text = (e, n) => { const o = n > 4 ? u32(e + 8) : e + 8; let s = ""; for (let i = 0; i < n; i++) s += String.fromCharCode(v.getUint8(t + o + i)); return s; };
+    const root = tags(u32(4)), found = {};
+    if (root[0x8769]) {
+      const sub = tags(u32(root[0x8769] + 8));
+      const m = sub[0x9003] && text(sub[0x9003], 19).match(/^(\d{4}):(\d\d):(\d\d)/);
+      if (m) found.date = m[1] + "-" + m[2] + "-" + m[3];
+    }
+    if (root[0x8825]) {
+      const g = tags(u32(root[0x8825] + 8));
+      const deg = e => [0, 1, 2].reduce((sum, i) => { const o = u32(e + 8) + i * 8; return sum + u32(o) / u32(o + 4) / 60 ** i; }, 0);
+      if (g[2] && g[4]) {
+        const lat = deg(g[2]) * (text(g[1], 1) === "S" ? -1 : 1), lon = deg(g[4]) * (text(g[3], 1) === "W" ? -1 : 1);
+        if (isFinite(lat) && isFinite(lon) && (lat || lon)) Object.assign(found, { lat, lon });
+      }
+    }
+    return found;
+  } catch { return {}; }
+}
+
+async function prepare(file) {
+  const exif = readExif(await file.arrayBuffer());
+  const img = new Image(), source = URL.createObjectURL(file);
+  img.src = source;
+  try { await img.decode(); }
+  catch { throw new Error(T.cantopen); }
+  finally { URL.revokeObjectURL(source); }
+  for (let longest = 1800, quality = .9; longest >= 600; longest -= 200, quality = .85) {
+    const k = Math.min(1, longest / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * k);
+    canvas.height = Math.round(img.naturalHeight * k);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", quality), base64 = url.slice(url.indexOf(",") + 1);
+    if (base64.length <= MAX_BASE64) return { url, base64, exif, small: Math.min(img.naturalWidth, img.naturalHeight) < 800 };
+  }
+  throw new Error(T.cantshrink);
+}
+
+async function add(input) {
+  const files = [...input.files];
+  input.value = "";
+  if (!files.length || busy) return;
+  const room = 5 - photos.length;
+  busy = true; refresh(); say(T.preparing);
+  let note = files.length > room ? T.five : "", bad = false;
+  for (const file of files.slice(0, room)) {
+    try { photos.push(await prepare(file)); }
+    catch (err) { note = err.message; bad = true; }
+  }
+  if (!note && photos.some(p => p.small)) note = T.small;
+  busy = false; refresh(); say(note, bad);
+}
+$("camera").onchange = e => add(e.target);
+$("library").onchange = e => add(e.target);
+
+function refresh() {
+  $("thumbs").replaceChildren(...photos.map((p, i) => {
+    const b = el("button"), img = el("img");
+    b.type = "button"; b.disabled = busy; b.setAttribute("aria-label", T.remove(i + 1));
+    img.src = p.url; img.alt = "";
+    b.append(img, el("span", "×"));
+    b.onclick = () => { photos.splice(i, 1); refresh(); };
+    return b;
+  }));
+  $("go").disabled = busy || !photos.length;
+  for (const id of ["camera", "library"]) $(id).disabled = busy || photos.length >= 5;
+  refreshPlace();
+}
+
+// ---- Place ----
+const wild = () => document.querySelector("[name=grows]:checked").value === "wild";
+const photoPlace = () => photos.map(p => p.exif).find(e => e.lat != null);
+function refreshPlace() {
+  $("place").hidden = !wild();
+  const canLocate = window.isSecureContext && navigator.geolocation;
+  const known = position || photoPlace();
+  $("placetext").textContent = position ? T.placeme : known ? T.placephoto : canLocate ? T.placenone : T.placetype;
+  $("locate").hidden = !canLocate || !!known;
+  $("coords").hidden = canLocate || !!known;
+}
+document.querySelectorAll("[name=grows]").forEach(r => r.onchange = refreshPlace);
+$("locate").onclick = () => navigator.geolocation.getCurrentPosition(
+  p => { position = { lat: p.coords.latitude, lon: p.coords.longitude }; refreshPlace(); },
+  () => say(T.noposition, true), { timeout: 10000 });
+
+function place() {
+  if (!wild()) return {};
+  let where = position || photoPlace();
+  if (!where) {
+    const read = id => $(id).value.trim().replace(",", ".");
+    const lat = read("lat"), lon = read("lon");
+    if (!lat && !lon) return {};
+    where = { lat: Number(lat), lon: Number(lon) };
+    if (!lat || !lon || !(Math.abs(where.lat) <= 90) || !(Math.abs(where.lon) <= 180)) throw new Error(T.badplace);
+  }
+  const now = new Date(), two = n => String(n).padStart(2, "0");
+  const taken = photos.map(p => p.exif.date).find(Boolean);
+  return { lat: where.lat, lon: where.lon, date: taken || now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) };
+}
+
+// ---- Result ----
+$("go").onclick = async () => {
+  let where;
+  try { where = place(); } catch (err) { return say(err.message, true); }
+  busy = true; refresh();
+  $("result").hidden = true;
+  say(T.asking);
+  try {
+    const reply = await fetch("/identify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ images: photos.map(p => p.base64), lang: prefs.lang, ...where }) });
+    if (reply.status === 401) return location.reload();        // the access code was changed
+    const answer = await reply.json();
+    if (!reply.ok) throw new Error(explain(answer.error));
+    say("");
+    last = answer; left = answer.left;
+    show(answer, true);
+  } catch (err) {
+    say(err instanceof TypeError ? T.offline : err.message, true);
+  }
+  busy = false; refresh();
+};
+
+const nameOf = tree => tree.common.length ? upper(tree.common[0]) : tree.name;
+
+function advice(r) {
+  const has = o => r.organs.includes(o);
+  if (photos.length >= 5) return T.tipcompare;
+  if (!has("leaf")) return T.tipleaf;
+  if (!has("fruit")) return T.tipfruit;
+  return T.tipangle;
+}
+
+function verdict(r) {
+  const box = el("div", null, "verdict" + (r.verdict === "sure" ? "" : " doubt"));
+  const title = el("h2"), text = el("p");
+  const alone = r.plantnet_error || r.florid_error, best = r.trees[0];
+  if (r.verdict === "none") {
+    title.textContent = T.none;
+    text.textContent = r.plantnet_error && r.florid_error ? T.noneboth : T.nonetip;
+  } else if (r.verdict === "weak") {
+    const leaf = r.organs.includes("leaf");
+    title.textContent = T.weak(photos.length > 1);
+    text.textContent = leaf ? T.weakleaf : T.weakfar;
+  } else if (r.verdict === "sure") {
+    title.textContent = alone ? T.surealone : best.florid == null ? T.surepn : T.sure;
+    text.textContent = alone ? T.surealone2 : best.florid == null ? T.surepn2 : "";
+  } else if (r.verdict === "genus") {
+    title.append(T.genus1, el("span", r.genus, "latin"), T.genus2);
+    text.textContent = T.genus3 + " " + advice(r);
+  } else {
+    title.textContent = T.unsure;
+    text.textContent = (alone ? T.unsurealone : T.unsureboth) + " " + advice(r);
+  }
+  box.append(title);
+  if (text.textContent) box.append(text);
+  for (const [service, error] of [["Pl@ntNet", r.plantnet_error], ["FlorID", r.florid_error]])
+    if (error) box.append(el("p", service + ": " + explain(error) + "."));
+  if (r.verdict !== "sure" && photos.length < 5) {
+    const again = el("button", T.addphoto);
+    again.type = "button"; again.className = "wide solid";
+    again.onclick = () => $("camera").click();
+    box.append(again);
+  }
+  return box;
+}
+
+function scoreRows(tree, r) {
+  const grid = el("div", null, "scores");
+  for (const [service, score, error] of [["Pl@ntNet", tree.plantnet, r.plantnet_error], ["FlorID", tree.florid, r.florid_error]]) {
+    grid.append(el("span", service));
+    if (score == null) { grid.append(el("span", error ? T.noanswer : service === "FlorID" ? T.notknown : T.notsuggested, "none")); continue; }
+    const bar = el("span", null, "bar"), fill = el("i");
+    fill.style.width = Math.max(1, score * 100) + "%";
+    bar.append(fill);
+    grid.append(bar, el("span", percent(score)));
+  }
+  return grid;
+}
+
+function card(tree, r) {
+  const box = el("article", null, "tree"), head = el("div", null, "head");
+  const title = el("h3", nameOf(tree)), latin = el("p", tree.name, "latin");
+  if (!tree.common.length) title.className = "latin";
+  latin.hidden = !tree.common.length;
+  const others = el("p", tree.common.length > 1 ? T.also + tree.common.slice(1).join(", ") : "", "soft");
+  head.append(title, latin, others);
+  if (prefs.scores) head.append(scoreRows(tree, r));
+  const grid = el("div", null, "photos"), info = el("div", null, "about");
+  info.append(el("h4", T.about), el("p", T.loading, "soft"));
+  box.append(head, grid, info);
+
+  const fill = (extra, done) => grid.replaceChildren(...SLOTS.map(slot => {
+    const label = T[slot];
+    const own = tree.photos[slot] || [], more = (extra && extra[slot]) || [];
+    const all = slot === "tree" ? own.concat(more) : more.concat(own);
+    const b = el("button");
+    b.type = "button";
+    const empty = () => { b.disabled = true; b.replaceChildren(el("em", done ? T.nopicture : T.loading), el("span", label)); };
+    if (!all.length) empty();
+    else {
+      const img = el("img");
+      let at = 0;
+      img.alt = label + T.of + nameOf(tree); img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+      img.onerror = () => { all.splice(at, 1); if (all.length) img.src = all[at].small; else empty(); };
+      img.src = all[0].small;
+      b.append(img, el("span", label));
+      b.onclick = () => view(label + ": " + nameOf(tree), all);
+    }
+    return b;
+  }));
+  fill(null, false);
+
+  fetch("/species?lang=" + prefs.lang + "&name=" + encodeURIComponent(tree.name)).then(x => x.ok ? x.json() : Promise.reject()).then(data => {
+    if (!tree.common.length && data.common.length) {
+      tree.common = data.common;
+      title.textContent = nameOf(tree); title.className = ""; latin.hidden = false;
+      others.textContent = tree.common.length > 1 ? T.also + tree.common.slice(1).join(", ") : "";
+    }
+    fill(data.photos, true);
+    const parts = [el("h4", T.about), el("p", data.about || T.nodescription)];
+    if (data.about_link) {
+      const source = el("p", T.from, "soft"), link = el("a", "Wikipedia");
+      link.href = data.about_link; link.target = "_blank"; link.rel = "noopener";
+      source.append(link, (data.about_lang && data.about_lang !== prefs.lang ? T.inenglish : "") + ", CC BY-SA 4.0");
+      parts.push(source);
+    }
+    info.replaceChildren(...parts);
+  }).catch(() => { fill(null, true); info.replaceChildren(el("p", T.aboutfailed, "soft")); });
+  return box;
+}
+
+function show(r, scroll) {
+  const box = $("result");
+  const cards = () => r.trees.map(t => card(t, r));
+  if (r.verdict === "weak") {
+    // Too little to go on: keep the guesses, but out of the way.
+    const guesses = el("details");
+    guesses.append(el("summary", T.guesses));
+    guesses.addEventListener("toggle", () => { if (guesses.open && guesses.children.length === 1) guesses.append(...cards()); });
+    box.replaceChildren(verdict(r), guesses);
+  } else box.replaceChildren(verdict(r), ...cards());
+  if (r.trees.length && prefs.scores) {
+    const more = el("details"), lists = el("div", null, "lists");
+    more.append(el("summary", T.each), lists);
+    for (const [service, rows] of [["Pl@ntNet", r.plantnet_top], ["FlorID", r.florid_top]]) {
+      const side = el("div"), list = el("ol");
+      side.append(el("strong", service));
+      rows.forEach(x => { const li = el("li"); li.append(el("span", x.name, "latin"), " " + percent(x.score)); list.append(li); });
+      side.append(rows.length ? list : el("p", T.noanswer, "soft"));
+      lists.append(side);
+    }
+    box.append(more);
+  }
+  box.hidden = false;
+  if (scroll) box.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+}
+
+// ---- Large photo ----
+let gallery = [], index = 0;
+function view(title, all) { gallery = all; index = 0; $("vtitle").textContent = title; turn(0); $("viewer").showModal(); }
+function turn(step) {
+  index = (index + step + gallery.length) % gallery.length;
+  const p = gallery[index];
+  $("vimg").onerror = () => { $("vimg").onerror = null; $("vimg").src = p.small; };
+  $("vimg").src = p.large; $("vimg").alt = $("vtitle").textContent;
+  $("vcredit").textContent = T.photo + p.credit;
+  if (/^https:/.test(p.page)) $("vcredit").href = p.page; else $("vcredit").removeAttribute("href");
+  $("vprev").style.visibility = $("vnext").style.visibility = gallery.length > 1 ? "" : "hidden";
+}
+$("vprev").onclick = () => turn(-1);
+$("vnext").onclick = () => turn(1);
+$("vclose").onclick = () => $("viewer").close();
+$("viewer").onclose = () => $("vimg").removeAttribute("src");
+
+// ---- Settings ----
+function translate() {
+  T = TEXT[prefs.lang] || TEXT.en;
+  document.documentElement.lang = prefs.lang;
+  document.querySelectorAll("[data-t]").forEach(n => n.textContent = T[n.dataset.t]);
+  document.querySelectorAll("[data-label]").forEach(n => n.setAttribute("aria-label", T[n.dataset.label]));
+  $("left").textContent = left == null ? T.unknown : left;
+  refresh();
+}
+function keep(change) {
+  Object.assign(prefs, change);
+  try { localStorage.setItem("treeid", JSON.stringify(prefs)); } catch {}
+}
+const radios = (name, value, change) => document.getElementsByName(name).forEach(r => {
+  r.checked = r.value === value;
+  if (change) r.onchange = () => change(r.value);
+});
+radios("lang", prefs.lang, lang => {
+  keep({ lang }); translate(); say("");
+  // Names in the new language come with the pictures, without a new identification.
+  if (last) { last.trees.forEach(t => t.common = []); show(last); }
+});
+radios("theme", prefs.theme, theme => { keep({ theme }); document.documentElement.dataset.theme = theme; });
+radios("usual", prefs.grows, grows => { keep({ grows }); radios("grows", grows); refreshPlace(); });
+$("pscores").checked = prefs.scores;
+$("pscores").onchange = e => { keep({ scores: e.target.checked }); if (last) show(last); };
+$("sopen").onclick = () => { $("left").textContent = left == null ? T.unknown : left; $("settings").showModal(); };
+$("sclose").onclick = () => $("settings").close();
+radios("grows", prefs.grows);
+translate();
+</script>
+</body>
+</html>
