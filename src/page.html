@@ -78,6 +78,10 @@ legend { padding:0; font-weight:600; margin-bottom:8px; }
 #coords { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
 #coords label { font-size:15px; }
 input[type=search],#coords input { width:100%; min-height:48px; padding:8px 14px; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+.search { position:relative; } .search input { padding-right:52px; } input[type=search]::-webkit-search-cancel-button { display:none; }
+.search button { position:absolute; right:0; top:0; width:50px; height:100%; min-height:0; padding:0; border:0; background:none; color:var(--soft); display:grid; place-items:center; }
+.search button::before { content:"×"; display:grid; place-items:center; width:28px; height:28px; border-radius:50%; background:var(--empty); color:var(--ink); font:600 20px/1 system-ui; }
+.search button[hidden] { display:none; }
 #recent { margin-top:26px; } #recent h2 { font-size:19px; }
 .row { display:flex; gap:10px; margin:10px -16px 0; padding:0 16px 4px; overflow-x:auto; scrollbar-width:none; } .row::-webkit-scrollbar { display:none; }
 .row .find { flex:none; width:118px; }
@@ -161,6 +165,7 @@ img.wait { opacity:0; }          /* no broken picture while it loads or is tried
 .duel h3 { grid-column:1 / 3; margin:6px 0 -8px; }
 .duel button { position:relative; width:100%; } .duel .shot { display:block; min-height:0; padding:0; border:0; border-radius:14px; aspect-ratio:1; overflow:hidden; background:var(--empty); }
 .duel .shot img { width:100%; height:100%; object-fit:cover; display:block; }
+.duel .swap { margin-top:-6px; padding:8px; font-size:16px; }
 .duel p { margin-top:6px; font-size:16px; line-height:1.35; }
 .ownbar { position:sticky; top:0; z-index:3; display:flex; gap:8px; align-items:center; margin:10px -16px 0; padding:calc(8px + env(safe-area-inset-top)) 16px 8px; background:var(--bg); border-bottom:1px solid var(--line); }
 .ownbar button { flex:none; width:92px; height:92px; min-height:0; padding:0; border:0; border-radius:12px; overflow:hidden; } .ownbar img { width:100%; height:100%; object-fit:cover; }
@@ -288,9 +293,10 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
 </main>
 
 <main id="view-guide" class="broadview" hidden>
-  <h1 data-t="guide" tabindex="-1"></h1>
+  <div class="top" id="pickback" hidden></div>
+  <h1 id="guidetitle" tabindex="-1"></h1>
   <p class="soft" id="guidetext" style="margin:4px 0 12px"></p>
-  <input type="search" id="search" data-hint="search" autocomplete="off">
+  <div class="search"><input type="search" id="search" data-hint="search" autocomplete="off" enterkeyhint="search"><button type="button" id="clear" data-label="clear" hidden></button></div>
   <div class="filters" id="filters"></div>
   <div class="letters" id="letters" hidden></div>
   <div id="trees"></div>
@@ -695,6 +701,7 @@ function describe(tree, data) {
     parts.push(tip);
     if (like) parts.push(button(T.comparewith + nameOf(asTree(like)), "wide", () => compare(tree, asTree(like))));
   }
+  parts.push(button(T.compareany, "wide", () => against(tree)));
   if (data === undefined) parts.push(el("p", T.loading, "soft"));
   else if (!data) parts.push(el("p", T.aboutfailed, "soft"));
   else {
@@ -781,7 +788,7 @@ function card(tree, entry, i) {
       mine.textContent = yes ? "✓ " + T.ismine : T.itsmine; mine.setAttribute("aria-pressed", yes);
     });
     acts.append(mine);
-    if (rival) acts.append(button(T.compare, null, () => compare(tree, rival, entry))); else acts.classList.add("one");
+    acts.append(button(T.compare, null, () => rival ? compare(tree, rival, entry) : against(tree)));
     body.append(names, el("p", T.levels[grade], "level"), acts, ...(i ? [] : [note(entry)].filter(Boolean)));
   } else body.append(names);
   // In a wide window the size goes below the pictures, on a phone below the name.
@@ -797,7 +804,8 @@ function card(tree, entry, i) {
     if (prefs.scores) body.append(el("h3", T.each), said(tree, entry.result));
     const following = entry.result.trees[i + 1];
     if (following) body.append(button(T.nexttree + nameOf(following) + " (" + percent(following.confidence) + ") ›", "wide quiet", () => { show(i + 1); scrollTo({ top: 0, behavior: "smooth" }); }));
-    else body.append(button(T.other, "wide quiet", () => { picking = entry; go("guide"); }));
+    else body.append(button(T.other, "wide quiet", () => pick({ title: T.other, text: T.pickother, entry, likely: () => entry.result.trees.map(guideOf).filter(Boolean),
+      take: g => { choose(entry, g.name); current = entry; history.back(); toast(T.ismine + ": " + g.names[prefs.lang]); } })));
   }
   box.append(pics.box, body);
   marks.forEach(m => m());
@@ -886,12 +894,29 @@ async function drawTree() {
 
 // ---- Two trees side by side ----
 let duel = null;
-function compare(a, b, entry) { duel = { a, b, entry: entry || (location.hash === "#result" ? current : null) }; go("compare"); }
+const here = () => location.hash === "#result" ? current : null;
+const versus = (a, b, entry) => { duel = { a, b, entry, tried: [a, b] }; };      // tried: the trees chosen so far
+function compare(a, b, entry) { versus(a, b, entry || here()); go("compare"); }
+// What to offer first: the other results, the lookalikes, then its closest relatives.
+function similar(tree, entry) {
+  const g = guideOf(tree), all = [...G.values()], group = tree.name.split(" ")[0], known = x => (x.common ? 0 : 2) + (groups(x).swiss ? 0 : 1);
+  return [...new Set([...(entry ? entry.result.trees.map(guideOf) : []), ...(g ? [G.get(g.like), ...all.filter(x => x.like === g.key)] : []),
+    ...all.filter(x => x.name.split(" ")[0] === group).sort((x, y) => known(x) - known(y))])].filter(Boolean);
+}
+const treeOf = (g, entry) => (entry && entry.result.trees.find(t => canon(t) === g.name)) || asTree(g);
+const askfor = (tree, entry, not, take) => pick({ title: T.compareto(nameOf(tree)), text: T.pickany, entry, not: () => not.map(canon), likely: () => similar(tree, entry), take });
+function against(tree) {
+  const entry = here();
+  askfor(tree, entry, [tree], g => { versus(tree, treeOf(g, entry), entry); location.replace("#compare"); });
+}
+function swap(side) {
+  const now = duel, other = side === "a" ? now.b : now.a;
+  askfor(other, now.entry, [now.a, now.b], g => { now[side] = treeOf(g, now.entry); now.tried.push(now[side]); history.back(); });
+}
 async function drawCompare() {
   const { a, b, entry } = duel, box = $("view-compare"), top = el("div", null, "top"), grid = el("div", null, "duel");
   top.append(button("‹ " + T.back, "quiet", () => history.back()));
-  const rest = entry ? entry.result.trees.filter(t => t.name !== a.name) : [];
-  if (!rest.some(t => t.name === b.name)) rest.push(b);
+  const rest = [...(entry ? entry.result.trees : []), ...duel.tried, b].filter((t, i, all) => t.name !== a.name && all.findIndex(x => x.name === t.name) === i);
   const pills = el("div", null, "filters");
   pills.append(...rest.map(t => { const x = button(nameOf(t), null, () => { duel.b = t; drawCompare(); }); x.setAttribute("aria-pressed", t.name === b.name); return x; }));
   pills.hidden = rest.length < 2;
@@ -902,6 +927,7 @@ async function drawCompare() {
   const extra = [undefined, undefined], draw = () => {
     grid.replaceChildren();
     for (const t of [a, b]) { const d = el("div"); d.append(el("h2", nameOf(t))); if (nameOf(t) !== t.name) d.append(el("p", t.name, "latin soft")); grid.append(d); }
+    for (const [side, t] of [["a", a], ["b", b]]) { const x = button(T.swap, "swap", () => swap(side)); x.setAttribute("aria-label", T.swap + ": " + nameOf(t)); grid.append(x); }
     for (const slot of ["leaf", "fruit", "bark", "tree"]) {
       grid.append(el("h3", T[slot]));
       [a, b].forEach((t, n) => {
@@ -1027,40 +1053,66 @@ async function drawLibrary() {
 }
 
 // ---- Guide ----
-let filter = "all", picking = null;
+let filter = "all";
+// Another page can ask for a tree: { title, text, entry, not(), likely(), take(tree) }.
+// Meanwhile what was searched in the guide is put aside.
+let picking = null, aside = null;
+function pick(wish) {
+  aside = { text: $("search").value, filter, place: places.guide };
+  whole(); picking = wish; go("guide");
+}
+function picked() {
+  picking = null;
+  $("search").value = aside.text; filter = aside.filter; places.guide = aside.place;
+}
+const whole = () => { $("search").value = ""; filter = "all"; places.guide = $("filters").scrollLeft = 0; };      // the full guide, from the top
 async function drawGuide() {
   const box = $("trees");
+  $("guidetitle").textContent = picking ? picking.title : T.guide;
+  $("pickback").hidden = !picking;
+  $("pickback").replaceChildren(button("‹ " + T.back, "quiet", () => history.back()));
+  $("clear").hidden = !$("search").value;
   if (!G.size) box.replaceChildren(el("p", T.loading, "soft"));
   await loadGuide(); await updated;
   if (!G.size) return box.replaceChildren(el("p", T.noguide, "soft"));
   let finds = [];
   try { finds = await store.list(); } catch {}
   const found = new Set(finds.map(settled).filter(Boolean)), all = [...G.values()];
-  $("guidetext").textContent = picking ? T.pickother : T.guide2(all.length, all.filter(g => found.has(g.name)).length);
+  $("guidetext").textContent = picking ? picking.text : T.guide2(all.length, all.filter(g => found.has(g.name)).length);
   $("filters").replaceChildren(...["all", "swiss", "native", "med", "world", "broad", "conifer", "palm", "small", "poisonous", "found"].map(f => { const b = button(T[f], null, () => { filter = f; drawGuide(); }); b.setAttribute("aria-pressed", f === filter); return b; }));
   const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), words = plain($("search").value.trim());
   const fits = g => ({ ...groups(g), small: g.height[g.height.length - 1] <= 8, poisonous: g.poison > 0, found: found.has(g.name) })[filter]
     && plain([g.name, ...Object.values(g.names)].join(" ")).includes(words);
-  const list = all.filter(fits).sort((a, b) => a.names[prefs.lang].localeCompare(b.names[prefs.lang], prefs.lang)), grid = el("div", null, "grid");
+  const not = picking && picking.not ? picking.not() : [];
+  const list = all.filter(g => fits(g) && !not.includes(g.name)).sort((a, b) => a.names[prefs.lang].localeCompare(b.names[prefs.lang], prefs.lang)), grid = el("div", null, "grid");
   // A long list gets a heading for each letter, and a row of letters to jump to them.
   const letter = g => plain(g.names[prefs.lang])[0].toUpperCase(), marks = new Map(), jump = $("letters");
   jump.hidden = words || list.length < 60;
-  grid.append(...list.flatMap(g => {
-    const top = [];
-    if (!jump.hidden && !marks.has(letter(g))) { const h = el("h2", letter(g), "letter"); marks.set(letter(g), h); top.push(h); }
+  const tile = g => {
     const b = button(null, "find", () => {
-      if (picking) { const e = picking; picking = null; choose(e, g.name); current = e; go("result"); toast(T.ismine + ": " + g.names[prefs.lang]); }
+      if (picking) picking.take(g);
       else { opened = g.key; cameFrom = "guide"; go("tree"); }
     }), first = ["leaf", "tree", "fruit", "bark"].flatMap(p => g.photos[p] || [])[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
     if (first) { img.alt = ""; img.loading = "lazy"; load(img, first, "small"); }
     b.append(img, el("span", g.names[prefs.lang], "n"), el("span", g.name, "d latin"));
     if (found.has(g.name)) b.append(el("span", "✓", "ok"));
-    return [...top, b];
+    return b;
+  };
+  const likely = picking && !words && filter === "all" ? picking.likely().filter(g => !not.includes(g.name)).slice(0, 6) : [];
+  if (likely.length) grid.append(el("h2", T.likely, "letter"), ...likely.map(tile));
+  grid.append(...list.flatMap(g => {
+    const top = [];
+    if (!jump.hidden && !marks.has(letter(g))) { const h = el("h2", letter(g), "letter"); marks.set(letter(g), h); top.push(h); }
+    return [...top, tile(g)];
   }));
   jump.replaceChildren(...[...marks].map(([a, h]) => button(a, null, () => h.scrollIntoView({ block: "start" }))));
   box.replaceChildren(list.length ? grid : el("p", T.nothing, "soft"));
+  if (words) box.append(button(T.showall(all.length - not.length), "wide", () => { whole(); drawGuide(); scrollTo(0, 0); }));
 }
 $("search").oninput = () => drawGuide();
+$("search").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };      // closes the keyboard
+$("clear").onmousedown = e => e.preventDefault();                             // whoever is typing goes on typing
+$("clear").onclick = () => { $("search").value = ""; drawGuide(); };
 
 // ---- Quiz ----
 const PARTS = ["leaf", "bark", "fruit", "tree"];
@@ -1327,7 +1379,7 @@ let shown = "";
 // A page that stays open for days gets the new version by itself, at a moment
 // when nothing would be lost.
 let newer = "", checked = Date.now();
-const calm = () => !busy && !$("viewer").open && (!photos.length || (current && current.saved)) && !(game && game.now && shown === "play");
+const calm = () => !busy && !picking && !$("viewer").open && (!photos.length || (current && current.saved)) && !(game && game.now && shown === "play");
 function renew() {
   let done = "";
   try { done = sessionStorage.getItem("treeid-new"); sessionStorage.setItem("treeid-new", newer); } catch { return false; }
@@ -1356,16 +1408,17 @@ function route() {
   if (shown) places[shown] = scrollY;
   const same = name === shown;
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
-  if (name !== "guide") picking = null;
+  if (name !== "guide" && picking) picked();
   document.body.classList.toggle("playing", name === "play");
   clearTimeout(clock);
-  const tab = name === "result" || name === "compare" ? (current && !current.opened ? "home" : current ? "library" : "guide") : name === "tree" ? (cameFrom === "guide" ? "guide" : "quiz") : name === "play" || name === "score" ? "quiz" : name;
+  const from = name === "result" ? current : name === "compare" ? duel.entry : picking && picking.entry;
+  const tab = from ? (from.opened ? "library" : "home") : name === "tree" || name === "compare" || picking ? (cameFrom === "guide" ? "guide" : "quiz") : name === "play" || name === "score" ? "quiz" : name;
   document.querySelectorAll(".tabs a").forEach(a => a.hash === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
   if (!same) {
     scrollTo(0, 0);
     // Back to a list: to where it was left.
-    if ((name === "library" && shown === "result") || (name === "guide" && shown === "tree")) Promise.resolve(drawn).then(() => scrollTo(0, places[name] || 0));
+    if ((name === "library" && shown === "result") || (name === "guide" && shown === "tree" && !picking)) Promise.resolve(drawn).then(() => scrollTo(0, places[name] || 0));
     const h = document.querySelector("#view-" + name + " h1");
     if (shown && h) h.focus({ preventScroll: true });
   }
@@ -1374,6 +1427,12 @@ function route() {
 addEventListener("hashchange", route);
 // The Identify tab starts with a new tree once the last one has its result.
 document.querySelector(".tabs a").addEventListener("click", () => { if (current && !busy) { startOver(); current = null; } });
+// The Guide tab always shows the full guide.
+document.querySelector('.tabs a[href="#guide"]').addEventListener("click", () => {
+  if (picking) picked();
+  whole();
+  if (location.hash === "#guide") { route(); scrollTo(0, 0); }
+});
 
 // ---- Settings ----
 function translate() {

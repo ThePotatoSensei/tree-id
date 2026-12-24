@@ -3,7 +3,7 @@
 A small web app that identifies a tree from photos. It asks two services,
 [Pl@ntNet](https://plantnet.org/) and [FlorID](https://florid.ch/), and combines
 their answers. The best match comes first, with its confidence, pictures, height and
-how to recognise it. Swipe for up to four other candidates, or compare two side by side.
+how to recognise it. Swipe for up to four other candidates, or compare any two trees side by side.
 Every tree is saved in a library on the device. There's a guide to 650 trees and large
 shrubs, from Swiss woods to the tropics, and a quiz to learn them.
 In English and Italian.
