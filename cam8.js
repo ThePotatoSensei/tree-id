@@ -33,12 +33,13 @@ readCn = function (r) {
   return { col, form: firstOf([[/完全重瓣|完全型/, 'f'], [/玫瑰重瓣|玫瑰型|玫瑰花型/, 'r'], [/牡丹/, 'p'], [/托桂|银莲|秋牡丹/, 'a'], [/半重瓣/, 's'], [/单瓣/, '1'], [/(?<!半|完全|玫瑰)重瓣/, 'd']]) };
 };
 function addCn() { const rows = R.text.split(/\r?\n/).slice(1).map(l => l.split('\t')).filter(c => c.length > 12); rows.forEach((c, i) => { R.reg[i].cn = c[10]; }); return 'ok'; }
-var NEAR = { f: 'frd', r: 'rfd', d: 'dfrp', p: 'pad', a: 'apd', s: 's1', 1: '1s', pink: 'pink pale red', pale: 'pale pink white', red: 'red dark pink', dark: 'dark red', white: 'white pale yellow', yellow: 'yellow white', purple: 'purple pink red' };
+var NEAR8 = { f: 'frd', r: 'rfd', d: 'dfrp', p: 'pad', a: 'apd', s: 's1', 1: '1s', pink: 'pink pale red', pale: 'pale pink white', red: 'red dark pink', dark: 'dark red', white: 'white pale yellow', yellow: 'yellow white', purple: 'purple pink red' };
 function agree(list) {
   const o = { n: 0, col: [0, 0, 0], form: [0, 0, 0] }; R.odd = [];
   for (const i of list) { const a = read(R.reg[i]), b = readCn(R.reg[i]); o.n++;
-    for (const k of ['col', 'form']) { if (!a[k] || !b[k]) continue; const v = a[k] === b[k] ? 0 : NEAR[a[k]].includes(b[k]) ? 1 : 2; o[k][v]++; if (v === 2) R.odd.push([i, k, a[k], b[k]]); } }
+    for (const k of ['col', 'form']) { if (!a[k] || !b[k]) continue; const v = a[k] === b[k] ? 0 : NEAR8[a[k]].includes(b[k]) ? 1 : 2; o[k][v]++; if (v === 2) R.odd.push([i, k, a[k], b[k]]); } }
   return JSON.stringify(o) + ' [same, close, different]';
 }
 
-function twins(list) { return list.map(i => { const base = R.reg[i].name.replace(/ \(.*\)$/, ''), k = tight(base); const all = R.reg.map((r, j) => j).filter(j => tight(R.reg[j].name.replace(/ \(.*\)$/, '')) === k && j !== i); return all.length ? '* ' + [i, ...all].map(j => { const r = R.reg[j], f = fact(j); return j + ' ' + r.name + ' ' + r.from + ' ' + r.year + ' ' + r.land + ' [' + [f.col, f.two, f.pat, f.form, f.size].join(' ') + ']' + (j === i ? ' <' + r.en.slice(-120) + '>' : ''); }).join(' | ') : ''; }).filter(Boolean).join('\n'); }
+function bases() { if (!R.bases) { R.bases = new Map(); R.reg.forEach((r, j) => { const k = tight(r.name.replace(/ \(.*\)$/, '')); if (!R.bases.has(k)) R.bases.set(k, []); R.bases.get(k).push(j); }); } return R.bases; }
+function twins(list) { return list.map(i => { const all = bases().get(tight(R.reg[i].name.replace(/ \(.*\)$/, ''))).filter(j => j !== i); return all.length ? '* ' + [i, ...all].map(j => { const r = R.reg[j], f = fact(j); return j + ' ' + r.name + ' ' + r.from + ' ' + r.year + ' ' + r.land + ' [' + [f.col, f.two, f.pat, f.form, f.size].join(' ') + ']'; }).join(' | ') : ''; }).filter(Boolean).join('\n'); }
