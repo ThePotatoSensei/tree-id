@@ -9,3 +9,9 @@ async function loadReg() {
 }
 const some = (list, n, seed) => { let s = seed; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647, out = []; while (out.length < n) out.push(list[Math.floor(rnd() * list.length)]); return out; };
 const texts = (n, seed) => some(NEW, n, seed).map(r => r.id + ' ' + r.name + ' [' + r.from + '] ' + r.text.slice(0, 700)).join('\n');
+function tryFacts(list) {
+  const t0 = performance.now(), n = {}, all = list.map(r => { const f = camFacts(r.text); for (const k in f) if (Array.isArray(f[k]) ? f[k].length : f[k]) n[k] = (n[k] || 0) + 1; return [r, f]; });
+  window.TRIED = all; return list.length + ' in ' + Math.round(performance.now() - t0) + ' ms: ' + JSON.stringify(n);
+}
+const look = (key, n, seed) => some(TRIED.filter(([, f]) => Array.isArray(f[key]) ? f[key].length : f[key]), n, seed).map(([r, f]) => r.name + ': ' + (Array.isArray(f[key]) ? f[key].join(' + ') : f[key])).join('\n');
+const odd = (key, test, n = 30) => { const l = TRIED.filter(([, f]) => f[key] && test(String(f[key]))); return l.length + '\n' + l.slice(0, n).map(([r, f]) => r.name + ': ' + f[key]).join('\n'); };
