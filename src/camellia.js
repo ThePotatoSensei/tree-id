@@ -18,7 +18,7 @@ function loadCamellias() {
 
 // The server looks up where the register shows its photographs, one variety after the other.
 // Those that are on this screen come first, and the list fills up by itself.
-let camSince = "", camLeft = 0, camAsked = 0;
+let camSince = "", camLeft = 0, camAsked = 0, camMore = false;
 const wanted = new Set();
 async function camNews() {
   camAsked = Date.now();
@@ -29,12 +29,20 @@ async function camNews() {
     if (!reply.ok) return;
     const news = await reply.json();
     camSince = news.since; camLeft = news.left;
+    // Right after a restart the server had only the varieties that come with the app.
+    if (news.all > CAM.size && !camMore) { camMore = true; camLoad = null; await loadCamellias(); if (shown === "camellias") drawCamellias(); return; }
     for (const id of news.none) if (CAM.has(id)) CAM.get(id).soon = false;
     for (const [id, photo] of Object.entries(news.photos)) {
       const c = CAM.get(id);
-      if (c && !c.photos.length) { c.photos = [photo]; c.soon = false; }
+      if (!c || (c.photos.length && !c.photos[0].early)) continue;
+      if (!c.photos.length || c.photos[0].small !== photo.small) c.fresh = true;
+      c.photos = [photo]; c.soon = false;
     }
-    for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) if (b.camellia && b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+    for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) {
+      const img = b.querySelector("img");
+      if (b.camellia && b.camellia.fresh && img.src) img.replaceWith(camPicture(b.camellia, false, true));
+    }
+    for (const c of CAM.values()) c.fresh = false;
     if (shown === "quiz") drawQuiz();
   } catch {}
 }
@@ -51,6 +59,7 @@ async function askPhotos(c, large) {
     if (!reply.ok) return;
     const { photos, known } = await reply.json();
     if (known) c.soon = false;
+    if (photos.length && !photos[0].early && c.photos[0] && c.photos[0].early) c.photos = [];
     photos.forEach((p, n) => { if (c.photos[n]) Object.assign(c.photos[n], p); else c.photos.push(p); });
   } catch {}
 }
@@ -158,7 +167,13 @@ function camPicture(c, big, now) {
   const img = el("img");
   img.alt = "";
   if (!big && !now) img.loading = "lazy";
-  if (c.photos.length) load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
+  if (c.photos.length) {
+    // Until the photo is there, its drawing shows through.
+    img.classList.add("peek");
+    img.style.background = `url("${drawFlower(c)}") center/72% no-repeat var(--empty)`;
+    img.addEventListener("load", () => { img.style.background = ""; }, { once: true });
+    load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
+  }
   else { img.src = drawFlower(c); img.className = "drawn"; }
   return img;
 }
@@ -233,6 +248,7 @@ async function drawCamellias() {
   } catch {}
 }
 
+const registerPage = c => "https://camellia.iflora.cn/Cutivars/Detail?latin=" + encodeURIComponent(c.name);
 async function drawCamellia() {
   const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
   top.append(button("\u2039 " + T.back, "quiet", () => history.back()), listButtons(c));
@@ -247,11 +263,11 @@ async function drawCamellia() {
     if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
     hero.onclick = () => { view(c.name, c.photos); turn(at); };
     by.replaceChildren();
-    if (photo && photo.register) {
+    if (photo && photo.far) {
       const link = el("a", T.photo + (photo.credit ? photo.credit + ", " : "") + "International Camellia Register");
-      link.href = photo.page; link.target = "_blank"; link.rel = "noopener";
+      link.href = photo.page || registerPage(c); link.target = "_blank"; link.rel = "noopener";
       by.append(link);
-      if (!photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
+      if (photo.register && !photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
     }
     row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
   };
@@ -267,10 +283,10 @@ async function drawCamellia() {
     row.hidden = c.photos.length < 2;
     if (keep) row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n)); else show(n);
   };
-  if (!c.full && (c.wide || c.soon || (c.photos[0] && c.photos[0].register))) {
+  if (!c.full && (c.wide || c.soon || (c.photos[0] && c.photos[0].far))) {
     seeking = true;
-    const some = c.photos.length;
-    askPhotos(c).then(() => { seeking = false; c.wide = 0; c.full = true; if (flower === c && (!some || c.photos.length > some)) paint(at, !!some); });
+    const some = c.photos.length, first = c.photos[0];
+    askPhotos(c).then(() => { seeking = false; c.wide = 0; c.full = !(c.photos[0] && c.photos[0].early); if (flower === c && (!some || c.photos.length > some || c.photos[0] !== first)) paint(at, !!some && c.photos[0] === first); });
   }
   paint(0);
   media.append(hero, row, by);
@@ -328,7 +344,7 @@ async function drawCamellia() {
     body.append(el("h3", T.camnear), r, button(T.camnearall(near.length + 1), "wide", () => { Object.assign(camFilter, { color: c.color, form: c.form, more: "" }); camWords = ""; places.camellias = 0; go("camellias"); }));
   }
   const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
-  link.href = "https://camellia.iflora.cn/Cutivars/Detail?latin=" + encodeURIComponent(c.name); link.target = "_blank"; link.rel = "noopener";
+  link.href = registerPage(c); link.target = "_blank"; link.rel = "noopener";
   credit.append(T.camcredit, link, ", CC BY 4.0.");
   body.append(credit);
   card.append(media, body);

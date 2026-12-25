@@ -610,6 +610,10 @@ def photo_file(wanted, width=330, tries=2):
     return data
 
 
+def picture_type(data):
+    return "image/jpeg" if data[:2] == b"\xff\xd8" else "image/png" if data[:4] == b"\x89PNG" else ""
+
+
 def gather_photos():
     """Runs in the background after every start."""
     for _ in range(10):                     # Wikimedia may refuse a part of so many questions
@@ -735,7 +739,7 @@ class Register:
                "YearPublished", "Country", "IsExtinct", "Meaning", "CultivarType", "DefaultPhoto")
 
     def __init__(self):
-        self.rows, self.names, self.places = [], [], {}
+        self.rows, self.names, self.places, self.others = [], [], {}, []
 
     @staticmethod
     def table(text, columns):
@@ -754,13 +758,15 @@ class Register:
         self.places = {row[0]: place for place, row in enumerate(rows)}
         self.names, self.rows = names, rows
         album["camellias"] = None
-        flowers.enlist([(row["id"], row["name"]) for row in self.more()])
+        ours = {entry["id"] for entry in CAMELLIAS}
+        self.others = [{k: v for k, v in zip(self.FIELDS, row) if v} for row in rows
+                       if row[10] and "Ornamental" in row[9] and row[0] not in ours]
+        flowers.enlist([(row["id"], row["name"]) for row in self.others])
+        flowers.learn((row[0], row[10]) for row in rows if row[10])
 
     def more(self):
         """The garden varieties with a photograph that don't come with the app."""
-        ours = {entry["id"] for entry in CAMELLIAS}
-        return [{k: v for k, v in zip(self.FIELDS, row) if v} for row in self.rows
-                if row[10] and "Ornamental" in row[9] and row[0] not in ours]
+        return self.others
 
     def load(self):
         """Runs in the background after every start."""
@@ -825,13 +831,19 @@ register = Register()
 
 # --- The register's photographs ----------------------------------------------------
 # Most varieties have no free picture, but the register's website shows photographs of them.
-# Those belong to the people who took them, so no copy is made: this program only looks up
-# where they are. The page shows them from there, with the name and a link.
+# They belong to the people who took them, so the page shows the name and a link, and small
+# copies are kept only on this server, for the few people who have its access code.
+
+FLOWER_FOLDER = KEEP / "tree-id-flowers"
+FLOWER_PAUSE = float(os.environ.get("TREE_ID_FLOWER_PAUSE") or 1.0)     # seconds between two pictures
+
 
 class Flowers:
     ADDRESS = r"https://file\d*\.iflora\.cn/Upload/[\w/-]+\.(?:jpe?g|png)"
     SCAN = re.compile(r"^book\b|^\d{4}_|journal|iconograph|catalogue|yearbook|\b1[5-8]\d\d\b", re.I)
     KEEP = 60 * 86400           # seconds until a variety is looked up again
+    # The register's file of 2020 has a photograph for 1,446 varieties, at addresses that moved since.
+    MOVED = {"dna.iflora.cn:10001": 4, "dna.iflora.cn:10000": 3, "o2i.kib.ac.cn:10001": 2, "o2i.kib.ac.cn:10000": 1}
 
     def __init__(self):
         self.known, self.large = {}, {}     # variety -> [when, photographs]; photograph -> its large version
@@ -839,6 +851,9 @@ class Flowers:
         self.urgent, self.bell = {}, threading.Condition()
         self.rest, self.failures, self.new = 0.0, 0, 0
         self.start = uuid.uuid4().hex[:6]
+        self.early = {}                     # variety -> address in the register's file, without the name of its author
+        self.where, self.bad = {}, set()    # name of a picture's file -> its address; those that aren't there any more
+        self.loading = threading.BoundedSemaphore(6)
 
     @classmethod
     def read(cls, answer, most=4):
@@ -862,16 +877,100 @@ class Flowers:
                     people.add(photo[2])
         return best[:most]
 
+    @staticmethod
+    def file(address):
+        """The name of a picture's file, which is a long random number. Large ones get an "l"."""
+        return address.rsplit("/", 1)[1].rsplit(".", 1)[0].lower() + ("l" if "/S/" in address else "")
+
+    def place(self, address):
+        """The address of our own copy."""
+        self.where[self.file(address)] = address
+        return "/flower/" + self.file(address)
+
     def photos(self, variety):
-        """What the page needs to show them."""
+        """What the page needs to show them. "far" is where the register has it."""
         found = []
         for number, address, by in self.known.get(variety, (0, []))[1]:
             scan = {"scan": 1} if self.SCAN.search(by) else {}
             by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
             large = self.large.get(number)
-            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
-                          **({"medium": large, "large": large} if large else {})})
+            found.append({"small": self.place(address), "far": address, "register": number, "credit": by,
+                          "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
+                          **({"medium": self.place(large), "large": self.place(large)} if large else {})})
+        early = self.early.get(variety)
+        if not found and early and self.file(early) not in self.bad:
+            found.append({"small": self.place(early), "far": early, "early": 1})
         return found
+
+    def learn(self, addresses):
+        """Takes the photographs that the register's file already knows: (variety, address)."""
+        for variety, address in addresses:
+            old = re.fullmatch(r"https?://([\w.:]+)(/Upload/[\w/-]+\.(?:jpe?g|png))", address, re.I)
+            if old and old[1] in self.MOVED:
+                self.early[variety] = "https://file%d.iflora.cn%s" % (self.MOVED[old[1]], old[2])
+                self.place(self.early[variety])
+        with self.bell:                     # those without any picture are looked up first
+            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
+
+    def picture(self, name):
+        """The bytes of a picture, from our folder or else from the register, or None."""
+        path = FLOWER_FOLDER / (name + ".jpg")
+        if path.is_file():
+            return path.read_bytes()
+        address = self.where.get(name)
+        if not address or name in self.bad:
+            return None
+        with self.loading:
+            if path.is_file():              # someone else asked for it meanwhile
+                return path.read_bytes()
+            try:
+                request = urllib.request.Request(address, headers={"User-Agent": AGENT})
+                with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
+                    data = reply.read(3_000_000)
+            except urllib.error.HTTPError as err:
+                if err.code in (404, 410):
+                    self.bad.add(name)
+                return None
+            except OSError as err:
+                print("No picture %s: %s" % (address, err))
+                return None
+        if picture_type(data) == "":
+            self.bad.add(name)
+            return None
+        try:
+            FLOWER_FOLDER.mkdir(exist_ok=True)
+            if shutil.disk_usage(FLOWER_FOLDER).free > KEEP_FREE + len(data):
+                half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
+                half.write_bytes(data)
+                half.replace(path)
+        except OSError:
+            pass
+        return data
+
+    def listed(self):
+        """The varieties of the list without a free picture."""
+        return [entry["id"] for entry in CAMELLIAS if not entry["files"]] + [row["id"] for row in register.more()]
+
+    def ready(self):
+        """How many of them have their picture here, and how many could."""
+        names = {self.file(photos[0]["far"]) for photos in map(self.photos, self.listed()) if photos}
+        here = {path.stem for path in FLOWER_FOLDER.glob("*.jpg")} if FLOWER_FOLDER.is_dir() else set()
+        return [len(names & here), len(names)]
+
+    def collect(self):
+        """Runs in the background after every start, and gets the first picture of every variety."""
+        refused = 0
+        while True:
+            for variety in self.listed():
+                photos = self.photos(variety)
+                name = self.file(photos[0]["far"]) if photos else ""
+                if name and not (FLOWER_FOLDER / (name + ".jpg")).is_file():
+                    if shutil.disk_usage(KEEP).free < KEEP_FREE * 1.1:
+                        return print("No room for more pictures of camellias. The others are fetched when they're needed.")
+                    refused = 0 if self.picture(name) or name in self.bad else refused + 1
+                    # When the register doesn't answer, it's left alone for a while.
+                    time.sleep(FLOWER_PAUSE if refused < 5 else min(60 * 2 ** (refused - 5), 3600))
+            time.sleep(30)
 
     def visit(self, path, **query):
         request = urllib.request.Request(FLOWERS_URL + path + "?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote),
@@ -936,6 +1035,8 @@ class Flowers:
             pass
         old = time.time() - self.KEEP
         self.known = {key: value for key, value in self.known.items() if value[0] > old}
+        for address in [photo[1] for value in self.known.values() for photo in value[1]] + [large for large in self.large.values() if large]:
+            self.place(address)
         entries = sorted((entry for entry in CAMELLIAS if not entry["files"]), key=lambda entry: not entry["park"])
         with self.bell:
             others, self.todo = list(self.todo), deque()        # the register may have been faster
@@ -947,6 +1048,7 @@ class Flowers:
         with self.bell:
             waiting = {key for key, _ in self.todo}
             self.todo.extend(item for item in varieties if item[0] not in self.known and item[0] not in waiting)
+            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
             self.bell.notify()
 
     def prefer(self, keys):
@@ -957,12 +1059,17 @@ class Flowers:
                 self.todo = deque(first + [item for item in self.todo if item[0] not in keys])
 
     def news(self, since):
-        """The first photograph of each variety that was looked up after that point."""
+        """The first photograph of each variety, or only of those that were looked up after that point."""
         start, _, at = since.partition(".")
-        known = list(self.known.items())
-        fresh = known[int(at):] if start == self.start and at.isdigit() else known
-        return {"since": "%s.%d" % (self.start, len(known)), "left": len(self.todo), "none": [key for key, value in fresh if not value[1]],
-                "photos": {key: self.photos(key)[0] for key, value in fresh if value[1]}}
+        mark, known = self.start + ("b" if self.early else "a"), list(self.known.items())
+        if start == mark and at.isdigit():
+            ids = [key for key, _ in known[int(at):]]
+        else:
+            ids = list(dict.fromkeys(self.listed() + [key for key, _ in known]))
+        photos = {key: self.photos(key)[:1] for key in ids}
+        return {"since": "%s.%d" % (mark, len(known)), "left": len(self.todo), "all": len(CAMELLIAS) + len(register.more()),
+                "none": [key for key, found in photos.items() if not found and key in self.known],
+                "photos": {key: found[0] for key, found in photos.items() if found}}
 
     def save(self, enough):
         if self.new < enough:
@@ -1408,12 +1515,18 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/version":
             ready = sum(1 for _ in PHOTO_FOLDER.glob("*.jpg")) if PHOTO_FOLDER.is_dir() else 0
             self.send_json(200, {"version": version(OWN_FILE), **tally.left(device),
-                                 "ready": ready, "all": len(main_photos()), "lasting": KEEP != WORK})
+                                 "ready": ready, "all": len(main_photos()), "lasting": KEEP != WORK, "flowers": flowers.ready()})
         elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
             number, large = path[7:].partition("/")[::2]
             data = photo_file(number, 960 if large else 330)
             if data:
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
+            else:
+                self.send(503, b"Try again", "text/plain")
+        elif re.fullmatch(r"/flower/[0-9a-f-]{36}l?", path):
+            data = flowers.picture(path[8:])
+            if data:
+                self.send(200, data, picture_type(data), keep="private, max-age=7776000, immutable")
             else:
                 self.send(503, b"Try again", "text/plain")
         elif path == "/guide":
@@ -1458,8 +1571,8 @@ class Handler(BaseHTTPRequestHandler):
             flowers.ask("list", number, name)
         photos = flowers.photos(number)
         if large in ("0", "1", "2", "3") and int(large) < len(photos):
-            key = photos[int(large)]["register"]
-            if key not in flowers.large:
+            key = photos[int(large)].get("register")
+            if key and key not in flowers.large:
                 flowers.ask("photo", key)
             photos = flowers.photos(number)
         self.send_json(200, {"photos": photos, "known": number in flowers.known})
@@ -1590,6 +1703,9 @@ def self_check():
                                        "CopyRight": by, "IsDefaultPhoto": first}
     best = Flowers.read({"data": [photo(1, "Book: 2007_X", True), photo(2, "Ren&#233; Y"), photo(3, "Ren&#233; Y"), photo(4, "Z")]})
     assert [int(row[0]) for row in best] == [2, 4, 3] and best[0][2] == "Ren\u00e9 Y"
+    book = Flowers()
+    book.learn([("9", "http://o2i.kib.ac.cn:10001/Upload/2019/4/28/T/8dc00bbf-e0d7-4702-be41-4591dfb19cba.jpg"), ("8", "http://localhost/x.jpg")])
+    assert book.photos("9")[0]["far"].startswith("https://file2.iflora.cn/Upload/2019/4/28/T/8dc") and not book.photos("8")
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     door, count = Lock("a code", "a key"), Tally()
     device = door.device(door.new_cookie().split(";")[0])
@@ -1728,6 +1844,7 @@ def serve():
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
     threading.Thread(target=flowers.run, daemon=True).start()
+    threading.Thread(target=flowers.collect, daemon=True).start()
     print("Pictures and lists are kept in %s%s" % (KEEP, ", also after a restart." if KEEP != WORK else " until the next restart."))
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
@@ -1753,6 +1870,7 @@ def main():
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
     threading.Thread(target=flowers.run, daemon=True).start()
+    threading.Thread(target=flowers.collect, daemon=True).start()
     print("\nTree ID is running. Ctrl+C stops it.")
     print("  On this PC:            http://localhost:%d" % port)
     if phone:

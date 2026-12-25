@@ -39,7 +39,7 @@ const camFacts = (() => {
     const sports = find(t, "\\bSports?(?: include| to)?:? ?((?:'[^']{2,40}(?:'s [^']{2,30})?'|(?:[A-Z][\\w.'-]+ ?){1,5})(?:(?:, | and |, and )(?:'[^']{2,40}'|(?:[A-Z][\\w.'-]+ ?){1,5}))*)(?=[.;(]| \\(|$| Chinese| Synonym| See| Ortho)");
     if (sports) f.sports = sports.split(/, and | and |, /).map(s => s.trim().replace(/^'|'?\.?$/g, "")).filter(s => s && !/\d/.test(s) && !/^(?:Synonym|Chinese|See|Colour|Orthographic)/.test(s)).slice(0, 8);
     f.first = find(t, "[Ff]irst (?:to )?(?:flower|bloom)\\w*[^.\\d]{0,14}((?:17|18|19|20)\\d\\d)");
-    const count = t.match(/(?<![\d.])(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3})| to (\d{1,3}))? ?(?:petals|petal count)\b(?! and \d| surround)/) || t.match(/\b[Pp]etals (?:about |around |approx\w* |number )?(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3}))?(?= |,)/);
+    const count = t.match(/(?:^|[^\d.])(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3})| to (\d{1,3}))? ?(?:petals|petal count)\b(?! and \d| surround)/) || t.match(/\b[Pp]etals (?:about |around |approx\w* |number )?(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3}))?(?= |,)/);
     if (count && +count[1] > 3 && +count[1] < 250) f.petals = count[1] + (count[2] || count[3] ? "\u2013" + (count[2] || count[3]) : "");
     const wide = t.match(/(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?(?:diameter|across|dia\b|diam|wide|in width)/i);
     if (wide && !/lea(?:f|ves)[^.]*$/i.test(t.slice(Math.max(0, wide.index - 70), wide.index)) && parseFloat(wide[1]) > 2 && parseFloat(wide[2] || wide[1]) < 25) f.wide = wide[1] + (wide[2] ? "\u2013" + wide[2] : "");

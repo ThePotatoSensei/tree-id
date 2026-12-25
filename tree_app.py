@@ -610,6 +610,10 @@ def photo_file(wanted, width=330, tries=2):
     return data
 
 
+def picture_type(data):
+    return "image/jpeg" if data[:2] == b"\xff\xd8" else "image/png" if data[:4] == b"\x89PNG" else ""
+
+
 def gather_photos():
     """Runs in the background after every start."""
     for _ in range(10):                     # Wikimedia may refuse a part of so many questions
@@ -735,7 +739,7 @@ class Register:
                "YearPublished", "Country", "IsExtinct", "Meaning", "CultivarType", "DefaultPhoto")
 
     def __init__(self):
-        self.rows, self.names, self.places = [], [], {}
+        self.rows, self.names, self.places, self.others = [], [], {}, []
 
     @staticmethod
     def table(text, columns):
@@ -754,13 +758,15 @@ class Register:
         self.places = {row[0]: place for place, row in enumerate(rows)}
         self.names, self.rows = names, rows
         album["camellias"] = None
-        flowers.enlist([(row["id"], row["name"]) for row in self.more()])
+        ours = {entry["id"] for entry in CAMELLIAS}
+        self.others = [{k: v for k, v in zip(self.FIELDS, row) if v} for row in rows
+                       if row[10] and "Ornamental" in row[9] and row[0] not in ours]
+        flowers.enlist([(row["id"], row["name"]) for row in self.others])
+        flowers.learn((row[0], row[10]) for row in rows if row[10])
 
     def more(self):
         """The garden varieties with a photograph that don't come with the app."""
-        ours = {entry["id"] for entry in CAMELLIAS}
-        return [{k: v for k, v in zip(self.FIELDS, row) if v} for row in self.rows
-                if row[10] and "Ornamental" in row[9] and row[0] not in ours]
+        return self.others
 
     def load(self):
         """Runs in the background after every start."""
@@ -825,13 +831,19 @@ register = Register()
 
 # --- The register's photographs ----------------------------------------------------
 # Most varieties have no free picture, but the register's website shows photographs of them.
-# Those belong to the people who took them, so no copy is made: this program only looks up
-# where they are. The page shows them from there, with the name and a link.
+# They belong to the people who took them, so the page shows the name and a link, and small
+# copies are kept only on this server, for the few people who have its access code.
+
+FLOWER_FOLDER = KEEP / "tree-id-flowers"
+FLOWER_PAUSE = float(os.environ.get("TREE_ID_FLOWER_PAUSE") or 1.0)     # seconds between two pictures
+
 
 class Flowers:
     ADDRESS = r"https://file\d*\.iflora\.cn/Upload/[\w/-]+\.(?:jpe?g|png)"
     SCAN = re.compile(r"^book\b|^\d{4}_|journal|iconograph|catalogue|yearbook|\b1[5-8]\d\d\b", re.I)
     KEEP = 60 * 86400           # seconds until a variety is looked up again
+    # The register's file of 2020 has a photograph for 1,446 varieties, at addresses that moved since.
+    MOVED = {"dna.iflora.cn:10001": 4, "dna.iflora.cn:10000": 3, "o2i.kib.ac.cn:10001": 2, "o2i.kib.ac.cn:10000": 1}
 
     def __init__(self):
         self.known, self.large = {}, {}     # variety -> [when, photographs]; photograph -> its large version
@@ -839,6 +851,9 @@ class Flowers:
         self.urgent, self.bell = {}, threading.Condition()
         self.rest, self.failures, self.new = 0.0, 0, 0
         self.start = uuid.uuid4().hex[:6]
+        self.early = {}                     # variety -> address in the register's file, without the name of its author
+        self.where, self.bad = {}, set()    # name of a picture's file -> its address; those that aren't there any more
+        self.loading = threading.BoundedSemaphore(6)
 
     @classmethod
     def read(cls, answer, most=4):
@@ -862,16 +877,100 @@ class Flowers:
                     people.add(photo[2])
         return best[:most]
 
+    @staticmethod
+    def file(address):
+        """The name of a picture's file, which is a long random number. Large ones get an "l"."""
+        return address.rsplit("/", 1)[1].rsplit(".", 1)[0].lower() + ("l" if "/S/" in address else "")
+
+    def place(self, address):
+        """The address of our own copy."""
+        self.where[self.file(address)] = address
+        return "/flower/" + self.file(address)
+
     def photos(self, variety):
-        """What the page needs to show them."""
+        """What the page needs to show them. "far" is where the register has it."""
         found = []
         for number, address, by in self.known.get(variety, (0, []))[1]:
             scan = {"scan": 1} if self.SCAN.search(by) else {}
             by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
             large = self.large.get(number)
-            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
-                          **({"medium": large, "large": large} if large else {})})
+            found.append({"small": self.place(address), "far": address, "register": number, "credit": by,
+                          "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
+                          **({"medium": self.place(large), "large": self.place(large)} if large else {})})
+        early = self.early.get(variety)
+        if not found and early and self.file(early) not in self.bad:
+            found.append({"small": self.place(early), "far": early, "early": 1})
         return found
+
+    def learn(self, addresses):
+        """Takes the photographs that the register's file already knows: (variety, address)."""
+        for variety, address in addresses:
+            old = re.fullmatch(r"https?://([\w.:]+)(/Upload/[\w/-]+\.(?:jpe?g|png))", address, re.I)
+            if old and old[1] in self.MOVED:
+                self.early[variety] = "https://file%d.iflora.cn%s" % (self.MOVED[old[1]], old[2])
+                self.place(self.early[variety])
+        with self.bell:                     # those without any picture are looked up first
+            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
+
+    def picture(self, name):
+        """The bytes of a picture, from our folder or else from the register, or None."""
+        path = FLOWER_FOLDER / (name + ".jpg")
+        if path.is_file():
+            return path.read_bytes()
+        address = self.where.get(name)
+        if not address or name in self.bad:
+            return None
+        with self.loading:
+            if path.is_file():              # someone else asked for it meanwhile
+                return path.read_bytes()
+            try:
+                request = urllib.request.Request(address, headers={"User-Agent": AGENT})
+                with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
+                    data = reply.read(3_000_000)
+            except urllib.error.HTTPError as err:
+                if err.code in (404, 410):
+                    self.bad.add(name)
+                return None
+            except OSError as err:
+                print("No picture %s: %s" % (address, err))
+                return None
+        if picture_type(data) == "":
+            self.bad.add(name)
+            return None
+        try:
+            FLOWER_FOLDER.mkdir(exist_ok=True)
+            if shutil.disk_usage(FLOWER_FOLDER).free > KEEP_FREE + len(data):
+                half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
+                half.write_bytes(data)
+                half.replace(path)
+        except OSError:
+            pass
+        return data
+
+    def listed(self):
+        """The varieties of the list without a free picture."""
+        return [entry["id"] for entry in CAMELLIAS if not entry["files"]] + [row["id"] for row in register.more()]
+
+    def ready(self):
+        """How many of them have their picture here, and how many could."""
+        names = {self.file(photos[0]["far"]) for photos in map(self.photos, self.listed()) if photos}
+        here = {path.stem for path in FLOWER_FOLDER.glob("*.jpg")} if FLOWER_FOLDER.is_dir() else set()
+        return [len(names & here), len(names)]
+
+    def collect(self):
+        """Runs in the background after every start, and gets the first picture of every variety."""
+        refused = 0
+        while True:
+            for variety in self.listed():
+                photos = self.photos(variety)
+                name = self.file(photos[0]["far"]) if photos else ""
+                if name and not (FLOWER_FOLDER / (name + ".jpg")).is_file():
+                    if shutil.disk_usage(KEEP).free < KEEP_FREE * 1.1:
+                        return print("No room for more pictures of camellias. The others are fetched when they're needed.")
+                    refused = 0 if self.picture(name) or name in self.bad else refused + 1
+                    # When the register doesn't answer, it's left alone for a while.
+                    time.sleep(FLOWER_PAUSE if refused < 5 else min(60 * 2 ** (refused - 5), 3600))
+            time.sleep(30)
 
     def visit(self, path, **query):
         request = urllib.request.Request(FLOWERS_URL + path + "?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote),
@@ -936,6 +1035,8 @@ class Flowers:
             pass
         old = time.time() - self.KEEP
         self.known = {key: value for key, value in self.known.items() if value[0] > old}
+        for address in [photo[1] for value in self.known.values() for photo in value[1]] + [large for large in self.large.values() if large]:
+            self.place(address)
         entries = sorted((entry for entry in CAMELLIAS if not entry["files"]), key=lambda entry: not entry["park"])
         with self.bell:
             others, self.todo = list(self.todo), deque()        # the register may have been faster
@@ -947,6 +1048,7 @@ class Flowers:
         with self.bell:
             waiting = {key for key, _ in self.todo}
             self.todo.extend(item for item in varieties if item[0] not in self.known and item[0] not in waiting)
+            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
             self.bell.notify()
 
     def prefer(self, keys):
@@ -957,12 +1059,17 @@ class Flowers:
                 self.todo = deque(first + [item for item in self.todo if item[0] not in keys])
 
     def news(self, since):
-        """The first photograph of each variety that was looked up after that point."""
+        """The first photograph of each variety, or only of those that were looked up after that point."""
         start, _, at = since.partition(".")
-        known = list(self.known.items())
-        fresh = known[int(at):] if start == self.start and at.isdigit() else known
-        return {"since": "%s.%d" % (self.start, len(known)), "left": len(self.todo), "none": [key for key, value in fresh if not value[1]],
-                "photos": {key: self.photos(key)[0] for key, value in fresh if value[1]}}
+        mark, known = self.start + ("b" if self.early else "a"), list(self.known.items())
+        if start == mark and at.isdigit():
+            ids = [key for key, _ in known[int(at):]]
+        else:
+            ids = list(dict.fromkeys(self.listed() + [key for key, _ in known]))
+        photos = {key: self.photos(key)[:1] for key in ids}
+        return {"since": "%s.%d" % (mark, len(known)), "left": len(self.todo), "all": len(CAMELLIAS) + len(register.more()),
+                "none": [key for key, found in photos.items() if not found and key in self.known],
+                "photos": {key: found[0] for key, found in photos.items() if found}}
 
     def save(self, enough):
         if self.new < enough:
@@ -1408,12 +1515,18 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/version":
             ready = sum(1 for _ in PHOTO_FOLDER.glob("*.jpg")) if PHOTO_FOLDER.is_dir() else 0
             self.send_json(200, {"version": version(OWN_FILE), **tally.left(device),
-                                 "ready": ready, "all": len(main_photos()), "lasting": KEEP != WORK})
+                                 "ready": ready, "all": len(main_photos()), "lasting": KEEP != WORK, "flowers": flowers.ready()})
         elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
             number, large = path[7:].partition("/")[::2]
             data = photo_file(number, 960 if large else 330)
             if data:
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
+            else:
+                self.send(503, b"Try again", "text/plain")
+        elif re.fullmatch(r"/flower/[0-9a-f-]{36}l?", path):
+            data = flowers.picture(path[8:])
+            if data:
+                self.send(200, data, picture_type(data), keep="private, max-age=7776000, immutable")
             else:
                 self.send(503, b"Try again", "text/plain")
         elif path == "/guide":
@@ -1458,8 +1571,8 @@ class Handler(BaseHTTPRequestHandler):
             flowers.ask("list", number, name)
         photos = flowers.photos(number)
         if large in ("0", "1", "2", "3") and int(large) < len(photos):
-            key = photos[int(large)]["register"]
-            if key not in flowers.large:
+            key = photos[int(large)].get("register")
+            if key and key not in flowers.large:
                 flowers.ask("photo", key)
             photos = flowers.photos(number)
         self.send_json(200, {"photos": photos, "known": number in flowers.known})
@@ -1590,6 +1703,9 @@ def self_check():
                                        "CopyRight": by, "IsDefaultPhoto": first}
     best = Flowers.read({"data": [photo(1, "Book: 2007_X", True), photo(2, "Ren&#233; Y"), photo(3, "Ren&#233; Y"), photo(4, "Z")]})
     assert [int(row[0]) for row in best] == [2, 4, 3] and best[0][2] == "Ren\u00e9 Y"
+    book = Flowers()
+    book.learn([("9", "http://o2i.kib.ac.cn:10001/Upload/2019/4/28/T/8dc00bbf-e0d7-4702-be41-4591dfb19cba.jpg"), ("8", "http://localhost/x.jpg")])
+    assert book.photos("9")[0]["far"].startswith("https://file2.iflora.cn/Upload/2019/4/28/T/8dc") and not book.photos("8")
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     door, count = Lock("a code", "a key"), Tally()
     device = door.device(door.new_cookie().split(";")[0])
@@ -1728,6 +1844,7 @@ def serve():
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
     threading.Thread(target=flowers.run, daemon=True).start()
+    threading.Thread(target=flowers.collect, daemon=True).start()
     print("Pictures and lists are kept in %s%s" % (KEEP, ", also after a restart." if KEEP != WORK else " until the next restart."))
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
@@ -1753,6 +1870,7 @@ def main():
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
     threading.Thread(target=flowers.run, daemon=True).start()
+    threading.Thread(target=flowers.collect, daemon=True).start()
     print("\nTree ID is running. Ctrl+C stops it.")
     print("  On this PC:            http://localhost:%d" % port)
     if phone:
@@ -1930,6 +2048,7 @@ footer { margin-top:28px; }
 .tag { position:absolute; left:10px; bottom:10px; padding:2px 10px; border-radius:8px; background:rgba(8,16,12,.74); color:#fff; font-size:14px; font-weight:600; line-height:1.5; }
 .blank { display:grid; place-items:center; height:100%; padding:8px; color:var(--soft); font-size:15px; font-weight:400; }
 img.wait { opacity:0; }          /* no broken picture while it loads or is tried again */
+img.wait.peek:not(.broken) { opacity:1; color:transparent; animation:peek .25s steps(1); } @keyframes peek { from { opacity:0; } }   /* a drawing behind it, unless it loads at once */
 .thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,96px); justify-content:start; gap:6px; padding:6px 6px 0; }
 .thumbs button { position:relative; min-height:0; padding:0; border:0; border-radius:10px; aspect-ratio:1; max-height:96px; overflow:hidden; background:var(--empty); width:100%; }
 .thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
@@ -2190,7 +2309,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="serverflowers"></dt><dd id="serverflowers"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -2228,7 +2347,7 @@ en: {
   usual: "Usual choice for “How does it grow?”", scores: "Show what each service said", scores2: "The percentages from Pl@ntNet and FlorID",
   save: "Save to the library", save2: "Keeps your photos and results on this device", wipe: "Delete the whole library", wipesure: "Delete all saved trees and photos from this device?",
   delsure: "Delete this tree and its photos from the library?",
-  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", serverpics: "Pictures saved on the server", ondisk: "on disk", device: "These choices apply to this device only.",
+  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", serverflowers: "Camellia photos on the server", serverpics: "Tree photos on the server", ondisk: "on disk", device: "These choices apply to this device only.",
   close: "Close", prev: "Previous photo", next: "Next photo", remove: n => "Remove photo " + n, cancel: "Cancel",
   preparing: "Preparing photos…", scanning: "Looking at your photo…", asking: "Pl@ntNet and FlorID are comparing it with thousands of plants", five: "Only 5 photos fit, so the rest were left out.",
   cantopen: "One photo can't be opened here. Save it as JPEG and try again.", cantshrink: "One photo could not be made small enough.",
@@ -2321,7 +2440,7 @@ it: {
   usual: "Scelta abituale per «Come cresce?»", scores: "Mostra cosa ha detto ogni servizio", scores2: "Le percentuali di Pl@ntNet e FlorID",
   save: "Salva nella libreria", save2: "Conserva foto e risultati su questo dispositivo", wipe: "Elimina tutta la libreria", wipesure: "Eliminare da questo dispositivo tutti gli alberi e le foto salvati?",
   delsure: "Eliminare questo albero e le sue foto dalla libreria?",
-  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", serverpics: "Foto salvate sul server", ondisk: "su disco", device: "Queste scelte valgono solo per questo dispositivo.",
+  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", serverflowers: "Foto di camelie sul server", serverpics: "Foto di alberi sul server", ondisk: "su disco", device: "Queste scelte valgono solo per questo dispositivo.",
   close: "Chiudi", prev: "Foto precedente", next: "Foto successiva", remove: n => "Togli la foto " + n, cancel: "Annulla",
   preparing: "Preparo le foto…", scanning: "Guardo la tua foto…", asking: "Pl@ntNet e FlorID la confrontano con migliaia di piante", five: "Ci stanno solo 5 foto, le altre sono state escluse.",
   cantopen: "Una foto non si apre qui. Salvala in JPEG e riprova.", cantshrink: "Non è stato possibile ridurre abbastanza una foto.",
@@ -2635,18 +2754,19 @@ function pictures(tree, extra) {
 // server is asked to fetch it, and both are tried again before giving up.
 function load(img, photo, size, giveUp) {
   const own = photo.id ? "/photo/" + photo.id : "", big = own && own + "/960";
-  const places = [...new Set({ small: [photo.small, own, photo.medium], medium: [photo.medium, big, photo.small, own], large: [photo.large, photo.medium, big, photo.small, own] }[size])].filter(Boolean);
+  const places = [...new Set({ small: [photo.small, own, photo.far, photo.medium], medium: [photo.medium, big, photo.small, own, photo.far], large: [photo.large, photo.medium, big, photo.small, own, photo.far] }[size])].filter(Boolean);
   const last = own || photo.small, steps = [...places.map(url => [0, url]), [3000, last], [9000, last]];
   const turn = img.turn = {};      // a newer picture in the same place ends older tries
   let at = 0;
   img.referrerPolicy = "no-referrer";
   img.onerror = () => {
     if (img.turn !== turn) return;
+    img.classList.add("broken");
     if (++at >= steps.length) return giveUp && giveUp();
     setTimeout(() => { if (img.turn === turn) img.src = steps[at][1]; }, steps[at][0]);
   };
   img.classList.add("wait");
-  img.onload = () => img.classList.remove("wait");
+  img.onload = () => img.classList.remove("wait", "broken");
   img.src = steps[0][1];
 }
 // Puts the first picture that loads into a button.
@@ -3210,7 +3330,7 @@ function loadCamellias() {
 
 // The server looks up where the register shows its photographs, one variety after the other.
 // Those that are on this screen come first, and the list fills up by itself.
-let camSince = "", camLeft = 0, camAsked = 0;
+let camSince = "", camLeft = 0, camAsked = 0, camMore = false;
 const wanted = new Set();
 async function camNews() {
   camAsked = Date.now();
@@ -3221,12 +3341,20 @@ async function camNews() {
     if (!reply.ok) return;
     const news = await reply.json();
     camSince = news.since; camLeft = news.left;
+    // Right after a restart the server had only the varieties that come with the app.
+    if (news.all > CAM.size && !camMore) { camMore = true; camLoad = null; await loadCamellias(); if (shown === "camellias") drawCamellias(); return; }
     for (const id of news.none) if (CAM.has(id)) CAM.get(id).soon = false;
     for (const [id, photo] of Object.entries(news.photos)) {
       const c = CAM.get(id);
-      if (c && !c.photos.length) { c.photos = [photo]; c.soon = false; }
+      if (!c || (c.photos.length && !c.photos[0].early)) continue;
+      if (!c.photos.length || c.photos[0].small !== photo.small) c.fresh = true;
+      c.photos = [photo]; c.soon = false;
     }
-    for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) if (b.camellia && b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+    for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) {
+      const img = b.querySelector("img");
+      if (b.camellia && b.camellia.fresh && img.src) img.replaceWith(camPicture(b.camellia, false, true));
+    }
+    for (const c of CAM.values()) c.fresh = false;
     if (shown === "quiz") drawQuiz();
   } catch {}
 }
@@ -3243,6 +3371,7 @@ async function askPhotos(c, large) {
     if (!reply.ok) return;
     const { photos, known } = await reply.json();
     if (known) c.soon = false;
+    if (photos.length && !photos[0].early && c.photos[0] && c.photos[0].early) c.photos = [];
     photos.forEach((p, n) => { if (c.photos[n]) Object.assign(c.photos[n], p); else c.photos.push(p); });
   } catch {}
 }
@@ -3350,7 +3479,13 @@ function camPicture(c, big, now) {
   const img = el("img");
   img.alt = "";
   if (!big && !now) img.loading = "lazy";
-  if (c.photos.length) load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
+  if (c.photos.length) {
+    // Until the photo is there, its drawing shows through.
+    img.classList.add("peek");
+    img.style.background = `url("${drawFlower(c)}") center/72% no-repeat var(--empty)`;
+    img.addEventListener("load", () => { img.style.background = ""; }, { once: true });
+    load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
+  }
   else { img.src = drawFlower(c); img.className = "drawn"; }
   return img;
 }
@@ -3425,6 +3560,7 @@ async function drawCamellias() {
   } catch {}
 }
 
+const registerPage = c => "https://camellia.iflora.cn/Cutivars/Detail?latin=" + encodeURIComponent(c.name);
 async function drawCamellia() {
   const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
   top.append(button("\u2039 " + T.back, "quiet", () => history.back()), listButtons(c));
@@ -3439,11 +3575,11 @@ async function drawCamellia() {
     if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
     hero.onclick = () => { view(c.name, c.photos); turn(at); };
     by.replaceChildren();
-    if (photo && photo.register) {
+    if (photo && photo.far) {
       const link = el("a", T.photo + (photo.credit ? photo.credit + ", " : "") + "International Camellia Register");
-      link.href = photo.page; link.target = "_blank"; link.rel = "noopener";
+      link.href = photo.page || registerPage(c); link.target = "_blank"; link.rel = "noopener";
       by.append(link);
-      if (!photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
+      if (photo.register && !photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
     }
     row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
   };
@@ -3459,10 +3595,10 @@ async function drawCamellia() {
     row.hidden = c.photos.length < 2;
     if (keep) row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n)); else show(n);
   };
-  if (!c.full && (c.wide || c.soon || (c.photos[0] && c.photos[0].register))) {
+  if (!c.full && (c.wide || c.soon || (c.photos[0] && c.photos[0].far))) {
     seeking = true;
-    const some = c.photos.length;
-    askPhotos(c).then(() => { seeking = false; c.wide = 0; c.full = true; if (flower === c && (!some || c.photos.length > some)) paint(at, !!some); });
+    const some = c.photos.length, first = c.photos[0];
+    askPhotos(c).then(() => { seeking = false; c.wide = 0; c.full = !(c.photos[0] && c.photos[0].early); if (flower === c && (!some || c.photos.length > some || c.photos[0] !== first)) paint(at, !!some && c.photos[0] === first); });
   }
   paint(0);
   media.append(hero, row, by);
@@ -3520,7 +3656,7 @@ async function drawCamellia() {
     body.append(el("h3", T.camnear), r, button(T.camnearall(near.length + 1), "wide", () => { Object.assign(camFilter, { color: c.color, form: c.form, more: "" }); camWords = ""; places.camellias = 0; go("camellias"); }));
   }
   const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
-  link.href = "https://camellia.iflora.cn/Cutivars/Detail?latin=" + encodeURIComponent(c.name); link.target = "_blank"; link.rel = "noopener";
+  link.href = registerPage(c); link.target = "_blank"; link.rel = "noopener";
   credit.append(T.camcredit, link, ", CC BY 4.0.");
   body.append(credit);
   card.append(media, body);
@@ -3578,7 +3714,7 @@ const camFacts = (() => {
     const sports = find(t, "\\bSports?(?: include| to)?:? ?((?:'[^']{2,40}(?:'s [^']{2,30})?'|(?:[A-Z][\\w.'-]+ ?){1,5})(?:(?:, | and |, and )(?:'[^']{2,40}'|(?:[A-Z][\\w.'-]+ ?){1,5}))*)(?=[.;(]| \\(|$| Chinese| Synonym| See| Ortho)");
     if (sports) f.sports = sports.split(/, and | and |, /).map(s => s.trim().replace(/^'|'?\.?$/g, "")).filter(s => s && !/\d/.test(s) && !/^(?:Synonym|Chinese|See|Colour|Orthographic)/.test(s)).slice(0, 8);
     f.first = find(t, "[Ff]irst (?:to )?(?:flower|bloom)\\w*[^.\\d]{0,14}((?:17|18|19|20)\\d\\d)");
-    const count = t.match(/(?<![\d.])(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3})| to (\d{1,3}))? ?(?:petals|petal count)\b(?! and \d| surround)/) || t.match(/\b[Pp]etals (?:about |around |approx\w* |number )?(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3}))?(?= |,)/);
+    const count = t.match(/(?:^|[^\d.])(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3})| to (\d{1,3}))? ?(?:petals|petal count)\b(?! and \d| surround)/) || t.match(/\b[Pp]etals (?:about |around |approx\w* |number )?(\d{1,3})(?:\s?[-\u2013~]\s?(\d{1,3}))?(?= |,)/);
     if (count && +count[1] > 3 && +count[1] < 250) f.petals = count[1] + (count[2] || count[3] ? "\u2013" + (count[2] || count[3]) : "");
     const wide = t.match(/(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?(?:diameter|across|dia\b|diam|wide|in width)/i);
     if (wide && !/lea(?:f|ves)[^.]*$/i.test(t.slice(Math.max(0, wide.index - 70), wide.index)) && parseFloat(wide[1]) > 2 && parseFloat(wide[2] || wide[1]) < 25) f.wide = wide[1] + (wide[2] ? "\u2013" + wide[2] : "");
@@ -3640,7 +3776,7 @@ function itemOf(x) {
   if (CAM.has(x.id)) return { k: "c", id: x.id };
   const c = {}, p = x.photos[0];
   for (const field of LASTING) if (x[field]) c[field] = x[field];
-  if (p) c.photos = [{ small: p.small, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
+  if (p) c.photos = [{ small: p.small, far: p.far, early: p.early, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
   return { k: "c", id: x.id, c };
 }
 // The trees, camellias and finds of a playlist.
@@ -3828,7 +3964,7 @@ let game = null, clock = 0;
 const random = list => list[Math.floor(Math.random() * list.length)];
 const shuffle = list => { list = list.slice(); for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
 const groups = g => ({ all: true, swiss: !"MW".includes(g.origin || "-"), native: !!g.origin && "NS".includes(g.origin), med: g.origin === "M", world: g.origin === "W", broad: g.kind === "broad", conifer: g.kind === "conifer", palm: g.kind === "palm" });
-const photosIn = (x, part) => isCam(x) ? x.photos.filter(p => !p.scan && !NO_FLOWER.has(p.id)) : x.photos[part] || [];      // pages of books often show the name
+const photosIn = (x, part) => isCam(x) ? x.photos.filter(p => !p.scan && !p.early && !NO_FLOWER.has(p.id)) : x.photos[part] || [];      // pages of books often show the name
 const formShots = c => c.photos.filter(p => FORM_OF.has(p.id));
 const partsOf = x => (isCam(x) ? ["flower"] : rules.parts).filter(p => photosIn(x, p).length);
 const book = x => isCam(x) ? learned.cams : learned.trees, record = x => book(x)[x.key || x.id];
@@ -4125,7 +4261,7 @@ function turn(step) {
   index = (index + step + gallery.length) % gallery.length;
   const p = gallery[index];
   load($("vimg"), p, "large");
-  if (p.register && !p.large && !p.asked && flower && flower.photos === gallery) {
+  if (p.far && !p.large && !p.asked && flower && flower.photos === gallery) {
     p.asked = true;
     askPhotos(flower, index).then(() => { if (p.large && $("viewer").open && gallery[index] === p) load($("vimg"), p, "large"); });
   }
@@ -4223,6 +4359,7 @@ async function drawNumbers() {
     $("left").textContent = left.left == null ? T.unknown : left.left;
     $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
     $("serverpics").textContent = left.all ? T.outof(left.ready, left.all) + (left.lasting ? ", " + T.ondisk : "") : "";
+    $("serverflowers").textContent = left.flowers ? T.outof(...left.flowers) : "";
     $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
   };
   count();

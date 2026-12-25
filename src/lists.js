@@ -47,7 +47,7 @@ function itemOf(x) {
   if (CAM.has(x.id)) return { k: "c", id: x.id };
   const c = {}, p = x.photos[0];
   for (const field of LASTING) if (x[field]) c[field] = x[field];
-  if (p) c.photos = [{ small: p.small, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
+  if (p) c.photos = [{ small: p.small, far: p.far, early: p.early, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
   return { k: "c", id: x.id, c };
 }
 // The trees, camellias and finds of a playlist.
