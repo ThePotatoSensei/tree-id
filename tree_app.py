@@ -29,10 +29,12 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 from base64 import b64decode
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -55,6 +57,11 @@ COMMONS_URL = "https://commons.wikimedia.org/w/api.php"
 WIKIPEDIA_URL = "https://%s.wikipedia.org/api/rest_v1/page/summary/"
 ARTICLE_URL = "https://%s.wikipedia.org/w/api.php"
 GBIF_URL = "https://api.gbif.org/v1/species/"
+# The Dataset of Camellia Cultivar Names in the World, Wang et al. 2020, doi.org/10.5281/zenodo.4305197
+REGISTER_URL = os.environ.get("TREE_ID_REGISTER_URL") or (
+    "https://zenodo.org/api/records/4305197/files/%s%%20(tsv%%20for%%20bak)-"
+    "The_Dataset_of_Camellia_Cultivar_Names_in_the_World.tsv/content")
+REGISTER_MD5 = {"Cultivars": "8ecc906de69edf30bb78e5ef2f66b44b", "Synonyms": "470227f162814571f3274934242b9388"}
 AGENT = "TreeID/1.0 (https://github.com/ThePotatoSensei/tree-id; a family's tree identifier)"
 
 UPDATE_URL = os.environ.get("TREE_ID_UPDATE_URL") or (
@@ -523,7 +530,8 @@ def merge_names(*lists):
 # first picture of every part slowly, keeps it in a temporary folder and serves it itself.
 # Phones ask Wikimedia for the others. On a mobile network many people share one address,
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
-album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
+album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": "",
+         "camellias": None}
 PHOTO_FOLDER = WORK / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
@@ -597,6 +605,7 @@ def guide_photos():
     """What Commons says about the pictures of the guide. It's asked once a week, and the
     answers are kept in the temporary folder, so a restart doesn't ask it all again."""
     wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
+    wanted |= {number for entry in CAMELLIAS for number in entry["files"]}
     notes, week = PHOTO_FOLDER / "about.json", 7 * 86400
     if not album["asked"]:
         try:
@@ -613,7 +622,7 @@ def guide_photos():
         with ThreadPoolExecutor(3) as pool:
             for found in pool.map(numbered_photos, [numbers[i:i + 50] for i in range(0, len(numbers), 50)]):
                 album["photos"].update(found)
-        album["asked"], album["mark"] = time.time(), ""
+        album["asked"], album["mark"], album["camellias"] = time.time(), "", None
         album["full"] = len(wanted - album["photos"].keys()) <= len(wanted) * 0.03
         print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
         try:
@@ -642,6 +651,127 @@ def guide_answer():
             plain = json.dumps(guide, ensure_ascii=False, separators=(",", ":")).encode()
             album["guide"], album["mark"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
         return album["guide"], album["mark"]
+
+
+# --- Camellias -------------------------------------------------------------------
+# About a thousand varieties come with the app: those with a free picture, and those in
+# the Camellia Park of Locarno. All the others are looked up in the international register.
+
+def read_camellias(text):
+    fields = ("id", "name", "also", "from", "ja", "year", "land", "color", "second", "pattern", "form", "size",
+              "season", "scent", "park", "files")
+    camellias = []
+    for line in text.splitlines():
+        if line and line[0] != "#":
+            entry = dict(zip(fields, line.split("|"), strict=True))
+            entry["files"] = entry["files"].split(",") if entry["files"] else []
+            camellias.append(entry)
+    return camellias
+
+
+def camellia_answer():
+    """The varieties that come with the app, compressed, and a mark that changes with them."""
+    with album["lock"]:
+        photos = guide_photos()
+        if not album["camellias"]:
+            rows = [{**{k: v for k, v in entry.items() if v and k != "files"},
+                     "photos": [photos[n] for n in entry["files"] if n in photos]} for entry in CAMELLIAS]
+            plain = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+            album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
+        return album["camellias"]
+
+
+def simple(name):
+    """Without accents, capitals, spaces and punctuation, so that a name is found however it's typed."""
+    plain = unicodedata.normalize("NFD", name.casefold())
+    return "".join(c for c in plain if c.isalnum())
+
+
+class Register:
+    """The international register: about 23,900 varieties with what was published about each,
+    and 21,000 other names. It's fetched once and kept in the temporary folder."""
+    FIELDS = ("id", "name", "from", "ja", "text", "year", "land", "gone")
+    COLUMNS = ("CultivarId", "CultivarEpithet", "SpeciesOrCombination", "JapaneseName", "DescriptionEn",
+               "YearPublished", "Country", "IsExtinct")
+
+    def __init__(self):
+        self.rows, self.names, self.places = [], [], {}
+
+    @staticmethod
+    def table(text, columns):
+        lines = [line.split("\t") for line in text.lstrip("\ufeff").replace("\r\n", "\n").split("\n")]
+        places = [lines[0].index(name) for name in columns]
+        return [[" ".join(line[place].split()) for place in places] for line in lines[1:] if len(line) == len(lines[0])]
+
+    def read(self, cultivars, synonyms):
+        """Fills the register. Every name leads to the place of its variety."""
+        rows = self.table(cultivars, self.COLUMNS)
+        named = {row[1]: place for place, row in enumerate(rows)}
+        names = [(simple(row[1]), place, "") for place, row in enumerate(rows)]
+        for other, name in self.table(synonyms, ("Synonym", "CultivarEpithet")):
+            if name in named and simple(other) != simple(name):
+                names.append((simple(other), named[name], other))
+        self.places = {row[0]: place for place, row in enumerate(rows)}
+        self.names, self.rows = names, rows
+
+    def load(self):
+        """Runs in the background after every start."""
+        kept = WORK / "tree-id-camellias.gz"
+        for wait in (0, 60, 600, 3600, 6 * 3600):
+            time.sleep(wait)
+            try:
+                self.read(*json.loads(gzip.decompress(kept.read_bytes())))
+                break
+            except (OSError, EOFError, ValueError, zlib.error):
+                pass
+            try:
+                texts = []
+                for part, md5 in REGISTER_MD5.items():
+                    request = urllib.request.Request(REGISTER_URL % part, headers={"User-Agent": AGENT})
+                    with urllib.request.urlopen(request, timeout=60, context=TLS) as reply:
+                        data = reply.read(30_000_000)
+                    if hashlib.md5(data).hexdigest() != md5:
+                        raise ValueError("%s isn't the expected file" % part)
+                    texts.append(data.decode("utf-8-sig"))
+                self.read(*texts)
+            except (OSError, ValueError) as err:
+                print("Can't get the register of camellias: %s" % err)
+                continue
+            self.keep(kept, texts)
+            break
+        if self.rows:
+            print("The register of camellias is ready: %d varieties." % len(self.rows))
+
+    def keep(self, path, texts):
+        """Only the columns that are used, so that it stays small."""
+        table = lambda text, columns: "\n".join("\t".join(row) for row in [columns, *self.table(text, columns)])
+        packed = gzip.compress(json.dumps([table(texts[0], self.COLUMNS), table(texts[1], ("Synonym", "CultivarEpithet"))],
+                                          ensure_ascii=False).encode(), 6)
+        try:
+            if shutil.disk_usage(WORK).free > KEEP_FREE / 2 + len(packed):     # the pictures leave room
+                half = path.with_suffix(".new")
+                half.write_bytes(packed)
+                half.replace(path)
+        except OSError:
+            pass
+
+    def entry(self, place, also=""):
+        return {**{k: v for k, v in zip(self.FIELDS, self.rows[place]) if v}, **({"also": also} if also else {})}
+
+    def find(self, words, limit=40):
+        """The closest names first: the same one, then those that start like it."""
+        words, found = simple(words), {}
+        if len(words) >= 2:
+            for name, place, also in self.names:
+                if words in name:
+                    rank = (name != words, not name.startswith(words), bool(also), name)
+                    if place not in found or rank < found[place][0]:
+                        found[place] = rank, also
+        best = sorted(found, key=lambda place: found[place][0])
+        return {"all": len(self.rows), "found": len(best), "rows": [self.entry(place, found[place][1]) for place in best[:limit]]}
+
+
+register = Register()
 
 
 # --- Pictures and text about a species ----------------------------------------
@@ -693,7 +823,7 @@ def read_photo(page):
             "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
             "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
             "page": info["descriptionurl"]}
-    if len(album["seen"]) > 5000:
+    if len(album["seen"]) > 9000:
         album["seen"].clear()
     album["seen"][photo["id"]] = photo
     return photo
@@ -1029,6 +1159,17 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, value):
         self.send(status, json.dumps(value).encode(), "application/json")
 
+    def send_kept(self, content, mark):
+        """Something big that the browser keeps and only checks again."""
+        if self.headers.get("If-None-Match") == mark:
+            self.send_response(304)
+            self.send_header("ETag", mark)
+            self.end_headers()
+        else:
+            packed = "gzip" in self.headers.get("Accept-Encoding", "")
+            self.send(200, content if packed else gzip.decompress(content), "application/json", keep="private, no-cache",
+                      extra={"ETag": mark, **({"Content-Encoding": "gzip"} if packed else {})})
+
     def device(self):
         return lock.device(self.headers.get("Cookie"))
 
@@ -1058,15 +1199,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send(503, b"Try again", "text/plain")
         elif path == "/guide":
-            content, mark = guide_answer()
-            if self.headers.get("If-None-Match") == mark:
-                self.send_response(304)
-                self.send_header("ETag", mark)
-                self.end_headers()
+            self.send_kept(*guide_answer())
+        elif path == "/camellias":
+            self.send_kept(*camellia_answer())
+        elif path == "/register":
+            query = urllib.parse.parse_qs(query)
+            if "id" in query:
+                place = register.places.get(query["id"][0])
+                self.send_json(200, {"ready": bool(register.rows), **({} if place is None else register.entry(place))})
             else:
-                packed = "gzip" in self.headers.get("Accept-Encoding", "")
-                self.send(200, content if packed else gzip.decompress(content), "application/json", keep="private, no-cache",
-                          extra={"ETag": mark, **({"Content-Encoding": "gzip"} if packed else {})})
+                self.send_json(200, register.find(query.get("q", [""])[0][:60]))
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -1197,6 +1339,11 @@ def self_check():
     assert 0.55 < combine(rows, other)[2]["quercus robur"] < 0.7
     assert len(GUIDE) > 600 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
+    assert len(CAMELLIAS) > 800 and len({entry["id"] for entry in CAMELLIAS}) == len(CAMELLIAS)
+    book = Register()
+    book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno",
+              "Synonym\tCultivarEpithet\nLe\u00f3n's\tT\u014djitsu-no-yuki")
+    assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"]
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     door, count = Lock("a code", "a key"), Tally()
     device = door.device(door.new_cookie().split(";")[0])
@@ -1333,6 +1480,7 @@ def serve():
     if not str(settings["plantnet_key"]).strip():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
     threading.Thread(target=gather_photos, daemon=True).start()
+    threading.Thread(target=register.load, daemon=True).start()
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
 
@@ -1355,6 +1503,7 @@ def main():
         print("Package truststore is missing, so Pl@ntNet may fail. To install it, run:")
         print('  "%s" -m pip install truststore' % sys.executable)
     threading.Thread(target=gather_photos, daemon=True).start()
+    threading.Thread(target=register.load, daemon=True).start()
     print("\nTree ID is running. Ctrl+C stops it.")
     print("  On this PC:            http://localhost:%d" % port)
     if phone:
@@ -1637,6 +1786,13 @@ body.playing .tabs { display:none; }
 .grid .letter { grid-column:1/-1; margin:8px 0 -4px; font:700 24px/1.2 var(--serif); scroll-margin-top:calc(56px + env(safe-area-inset-top)); }
 .filters button { flex:none; min-height:44px; padding:6px 15px; border:1px solid var(--line); border-radius:22px; background:var(--card); color:var(--ink); font-size:16px; font-weight:500; }
 .filters button[aria-pressed=true] { background:var(--main); border-color:var(--main); color:var(--onmain); font-weight:600; }
+/* ---- Camellias ---- */
+.filters .art { display:flex; align-items:center; gap:8px; padding-left:10px; }
+.filters .art i { width:24px; height:24px; border-radius:50%; border:1px solid rgba(0,0,0,.25); } .filters .art img { width:32px; height:32px; margin:-3px 0; }
+.find .drawn { padding:14%; object-fit:contain; } .hero .drawn { padding:12%; object-fit:contain; } .row .find .d { display:none; }
+.single .tree { width:100%; } .single .body > .soft { margin-top:16px; font-size:15px; } .camform img { width:104px; height:104px; } #camgrid section { margin-top:28px; } #camgrid section h2 { font:700 24px/1.2 var(--serif); }
+.camcard { display:grid; grid-template-columns:auto 1fr auto; gap:14px; align-items:center; justify-content:stretch; width:100%; margin-top:14px; padding:8px 16px 8px 8px; border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); text-align:left; font-weight:400; }
+.camcard img { width:64px; height:64px; } .camcard b { display:block; font:700 20px/1.2 var(--serif); } .camcard span { display:block; font-size:15px; line-height:1.35; color:var(--soft); }
 .switch { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:50px; margin-top:18px; cursor:pointer; }
 .switch b { display:block; font-weight:600; line-height:1.3; }
 .switch input { appearance:none; -webkit-appearance:none; flex:none; width:52px; height:32px; margin:0; border-radius:16px; background:#8b998f; position:relative; cursor:pointer; }
@@ -1716,6 +1872,19 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
   <div id="trees"></div>
   <p class="soft" style="margin-top:20px" data-t="nevereat"></p>
 </main>
+
+<main id="view-camellias" class="broadview" hidden>
+  <div class="top" id="camback"></div>
+  <h1 data-t="cam" tabindex="-1"></h1>
+  <p class="soft" id="camtext" style="margin:4px 0 12px"></p>
+  <div class="search"><input type="search" id="camsearch" data-hint="camhint" autocomplete="off" enterkeyhint="search"><button type="button" id="camclear" data-label="clear" hidden></button></div>
+  <div class="filters" id="camcolors"></div>
+  <div class="filters" id="camforms"></div>
+  <div class="filters" id="cammore"></div>
+  <div class="letters" id="camletters" hidden></div>
+  <div id="camgrid"></div>
+</main>
+<main id="view-camellia" class="deckview" hidden></main>
 
 <main id="view-quiz" hidden></main>
 <main id="view-play" hidden></main>
@@ -1813,6 +1982,18 @@ en: {
   counts: (n, s) => n + (n === 1 ? " tree" : " trees") + ", " + s + " species",
   safari: "Tip: add this page to your Home Screen. Safari may delete the library if you don't open the page for a week.",
   guide2: (all, n) => all + " trees and large shrubs, from Swiss woods to the tropics. Found so far: " + n + ".", search: "Search a name", all: "All", swiss: "In Switzerland", med: "Mediterranean", world: "Rest of the world", broad: "Leafy", conifer: "Conifers", palm: "Palms and the like", native: "Native", small: "Small, up to 8 m", poisonous: "Poisonous", found: "Found",
+  cam: "Camellias", camcard: "Hundreds of varieties, by colour and flower form", camhint: "Search a camellia", camkinds: "Camellia varieties", camwhich: "Which variety is it? See the camellias",
+  cam2: n => n + " varieties: those with a free photo, and those in the Camellia Park of Locarno. The search also finds all others in the world register.",
+  camcolors: { w: "White", l: "Light pink", p: "Pink", r: "Red", d: "Dark red", y: "Yellow", v: "Purple" }, camtints: { w: "white", l: "light pink", p: "pink", r: "red", d: "dark red", y: "yellow", v: "purple" },
+  campatterns: { s: c => c ? ", striped with " + c : ", striped", e: c => c ? ", edged with " + c : ", with a coloured edge", b: c => c ? ", blotched with " + c : ", blotched" },
+  camforms: { 1: "Single", s: "Semi-double", a: "Anemone", p: "Peony", r: "Rose form", f: "Formal double", d: "Double" },
+  camformtext: { 1: "One row of petals, no more than eight, with the stamens in full view.", s: "Two or more rows of petals around visible stamens.", a: "Flat outer petals around a dome of tiny petals.", p: "A deep, uneven dome of petals, sometimes with stamens between them.", r: "Many rows of petals. The stamens only show once the flower is fully open.", f: "Many rows of petals laid like roof tiles, and never any stamens.", d: "Many petals. The register doesn't say more about the form." },
+  camsizes: { m: "Miniature, under 6 cm", s: "Small, 6–7.5 cm", M: "Medium, 7.5–10 cm", L: "Large, 10–12.5 cm", V: "Very large, over 12.5 cm" }, camseasons: { e: "early", m: "mid-season", l: "late" }, camrange: (a, b) => a + " to " + b,
+  camcolor: "Colour", camform: "Flower form", camsize: "Flower size", camseason: "Flowering", camscent2: "Scented", yes: "Yes", camspecies: "Species", camsince: "First published", camland: "Country", camsee: "Where to see it", camsee2: "Camellia Park, Locarno", camstate: "State", camgone: "Believed extinct",
+  camhybrid: "Hybrid", camgroup: g => g + " group", camhybridof: s => "Hybrid of " + s, camunknown: "No description", camall: "All colours", camanyform: "All forms", camany: "All", campark: "In Locarno", camphoto: "With a photo", camtwo: "Two colours", camscent: "Scented",
+  camcount: n => n + (n === 1 ? " variety" : " varieties"), camshowall: "Remove the filters", camregister: "In the world register", camregister2: n => "Other matches among all " + n + " varieties, without photos.", cammany: n => "Showing the closest of " + n + ". Type more letters.", camwait: "The world register is still loading on the server. Try again in a few minutes.",
+  camdrawn: "Drawing, there's no free photo", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
+  camlands: {},
   quiz: "Quiz", start: "Start", quiz1: "Look at a picture and guess the tree.", known: (n, all) => "You know " + n + " of " + all + " trees.", streak: n => "Best streak: " + n + ".",
   showme: "What do you want to see?", which: "Which trees?", kind: "How do you answer?", level: "How similar are the choices?", choices: "How many choices?", length: "How many questions?", naming: "Which names?", time: "Time for each question",
   common: "The 60 most common", mine: "Those I found", missed: "My mistakes", toname: "Picture, choose the name", topicture: "Name, choose the picture", totype: "Picture, type the name", mixed: "Mixed",
@@ -1874,6 +2055,18 @@ it: {
   counts: (n, s) => n + (n === 1 ? " albero" : " alberi") + ", " + s + " specie",
   safari: "Consiglio: aggiungi questa pagina alla schermata Home. Safari può cancellare la libreria se non apri la pagina per una settimana.",
   guide2: (all, n) => all + " alberi e grandi arbusti, dai boschi svizzeri ai tropici. Trovati finora: " + n + ".", search: "Cerca un nome", all: "Tutti", swiss: "In Svizzera", med: "Mediterraneo", world: "Resto del mondo", broad: "Latifoglie", conifer: "Conifere", palm: "Palme e simili", native: "Autoctoni", small: "Piccoli, fino a 8 m", poisonous: "Velenosi", found: "Trovati",
+  cam: "Camelie", camcard: "Centinaia di varietà, per colore e forma del fiore", camhint: "Cerca una camelia", camkinds: "Varietà di camelia", camwhich: "Quale varietà è? Guarda le camelie",
+  cam2: n => n + " varietà: quelle con una foto libera e quelle del Parco delle Camelie di Locarno. La ricerca trova anche tutte le altre del registro mondiale.",
+  camcolors: { w: "Bianca", l: "Rosa chiaro", p: "Rosa", r: "Rossa", d: "Rosso scuro", y: "Gialla", v: "Viola" }, camtints: { w: "bianco", l: "rosa chiaro", p: "rosa", r: "rosso", d: "rosso scuro", y: "giallo", v: "viola" },
+  campatterns: { s: c => c ? ", striata di " + c : ", striata", e: c => c ? ", bordata di " + c : ", con il bordo colorato", b: c => c ? ", macchiata di " + c : ", macchiata" },
+  camforms: { 1: "Semplice", s: "Semidoppia", a: "Ad anemone", p: "A peonia", r: "Doppia a rosa", f: "Doppia perfetta", d: "Doppia" },
+  camformtext: { 1: "Una sola fila di petali, al massimo otto, con gli stami bene in vista.", s: "Due o più file di petali attorno agli stami visibili.", a: "Petali esterni piatti attorno a una cupola di petalini.", p: "Una cupola alta e irregolare di petali, a volte con qualche stame in mezzo.", r: "Molte file di petali. Gli stami si vedono solo a fiore tutto aperto.", f: "Molte file di petali disposti come le tegole di un tetto, senza mai stami.", d: "Molti petali. Il registro non dice di più sulla forma." },
+  camsizes: { m: "Mini, sotto 6 cm", s: "Piccolo, 6–7,5 cm", M: "Medio, 7,5–10 cm", L: "Grande, 10–12,5 cm", V: "Molto grande, oltre 12,5 cm" }, camseasons: { e: "precoce", m: "intermedia", l: "tardiva" }, camrange: (a, b) => "da " + a + " a " + b,
+  camcolor: "Colore", camform: "Forma del fiore", camsize: "Fiore", camseason: "Fioritura", camscent2: "Profumata", yes: "Sì", camspecies: "Specie", camsince: "Prima pubblicazione", camland: "Paese", camsee: "Dove vederla", camsee2: "Parco delle Camelie, Locarno", camstate: "Stato", camgone: "Forse estinta",
+  camhybrid: "Ibrido", camgroup: g => "Gruppo " + g, camhybridof: s => "Ibrido di " + s, camunknown: "Nessuna descrizione", camall: "Tutti i colori", camanyform: "Tutte le forme", camany: "Tutte", campark: "A Locarno", camphoto: "Con foto", camtwo: "Due colori", camscent: "Profumate",
+  camcount: n => n + " varietà", camshowall: "Togli i filtri", camregister: "Nel registro mondiale", camregister2: n => "Altri risultati fra tutte le " + n + " varietà, senza foto.", cammany: n => "Ecco le più vicine su " + n + ". Scrivi più lettere.", camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
+  camdrawn: "Disegno, non c'è una foto libera", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
+  camlands: { USA: "Stati Uniti", Japan: "Giappone", Italy: "Italia", China: "Cina", UK: "Regno Unito", France: "Francia", "New Zealand": "Nuova Zelanda", Belgium: "Belgio", Portugal: "Portogallo", Germany: "Germania", Spain: "Spagna", Netherlands: "Paesi Bassi", Europe: "Europa", Russia: "Russia", Ireland: "Irlanda", Switzerland: "Svizzera", "South Africa": "Sudafrica" },
   quiz: "Quiz", start: "Inizia", quiz1: "Guarda una foto e indovina l'albero.", known: (n, all) => "Conosci " + n + " alberi su " + all + ".", streak: n => "Serie migliore: " + n + ".",
   showme: "Cosa vuoi vedere?", which: "Quali alberi?", kind: "Come vuoi rispondere?", level: "Quanto si somigliano le risposte?", choices: "Quante risposte?", length: "Quante domande?", naming: "Quali nomi?", time: "Tempo per ogni domanda",
   common: "I 60 più comuni", mine: "Quelli che ho trovato", missed: "I miei errori", toname: "Foto, scegli il nome", topicture: "Nome, scegli la foto", totype: "Foto, scrivi il nome", mixed: "Misto",
@@ -2232,6 +2425,7 @@ function describe(tree, data) {
     }
     parts.push(how);
   }
+  if (/^Camellia /.test(tree.name)) parts.unshift(button(T.camwhich, "wide", () => { places.camellias = 0; go("camellias"); }));
   if (g) {
     const tip = el("p", null, "tip"), like = G.get(g.like);
     tip.append(el("b", T.tip), g[prefs.lang].tip + ".");
@@ -2644,12 +2838,249 @@ async function drawGuide() {
   }));
   jump.replaceChildren(...[...marks].map(([a, h]) => button(a, null, () => h.scrollIntoView({ block: "start" }))));
   box.replaceChildren(list.length ? grid : el("p", T.nothing, "soft"));
+  if (!picking && !words && filter === "all") box.prepend(camCard());
+  // A name can also be a variety of camellia.
+  if (!picking && words.length > 2) {
+    const kinds = el("div", null, "grid"), typed = $("search").value, fill = () => {
+      const some = camSort(camMatches(typed));
+      if (!some.length || $("search").value !== typed) return;
+      kinds.append(el("h2", T.camkinds, "letter"), ...some.slice(0, 6).map(camTile));
+      if (some.length > 6) kinds.after(button(T.camallof(some.length), "wide", () => { camWords = typed; places.camellias = 0; go("camellias"); }));
+    };
+    box.append(kinds);
+    if (CAM.size) fill(); else loadCamellias().then(fill);
+  }
   if (words) box.append(button(T.showall(all.length - not.length), "wide", () => { whole(); drawGuide(); scrollTo(0, 0); }));
 }
 $("search").oninput = () => drawGuide();
 $("search").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };      // closes the keyboard
 $("clear").onmousedown = e => e.preventDefault();                             // whoever is typing goes on typing
 $("clear").onclick = () => { $("search").value = ""; drawGuide(); };
+
+// ---- Camellias ----
+// About 800 varieties come with the app, all the others from the register that the server keeps.
+const CAM = new Map();
+let camLoad = null, flower = null, camWords = "";
+const camFilter = { color: "", form: "", more: "" };
+function loadCamellias() {
+  return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(list => {
+    for (const c of list) CAM.set(c.id, c);
+  }).catch(() => { camLoad = null; });
+}
+
+// Reads colour, form, size and season out of the register's English descriptions.
+const COLORS = "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p".split("|").map(x => x.split(":"));
+const COLOR_WORDS = new RegExp("\\b(" + COLORS.map(c => c[0].replace(/ /g, "[\\s-]+")).join("|") + ")\\b", "gi"), COLOR_OF = new Map(COLORS);
+const FORMS = [["FORMAL|imbricat", "f"], ["ROSEFORM", "r"], ["incomplete[\\s-]+double|semi[\\s-]*double", "s"], ["paeony|peony|paeoni\\w*|informal double|elegans form", "p"], ["anemon\\w*", "a"], ["single", "1"], ["tubular|trumpet|wabisuke", "1"], ["double", "d"]];
+function readFacts(text, name) {
+  let t = " " + text.replace(/[\u2018\u2019\u00b4`]/g, "'").replace(/\s+/g, " ");
+  t = t.replace(/^[^:]{0,220}?(?:p\.\s?\d+|\d{4}|pl\.\s?\d+)[^:]{0,80}:\s/i, " ");        // the source at the start
+  t = t.replace(/(^|[^A-Za-z])'[A-Z][^']*(?:'s [^']*)?'/g, "$1 X ").replace(/colou?r (?:plate|photo)[^.]*\.?/gi, " ").replace(/R\.?H\.?S\.?[^.;,)]*[\d.]+[A-D]?/g, " ")
+    .replace(/\b(?:seedling|cross|sport|mutation|mutant|hybrid|derived|raised)\s+(?:of|from|between)\s+[^,.;:]*/gi, " # ")
+    .replace(/(?:\b[A-Z][\w'-]+\s+)+[A-Z][\w'-]+/g, " X ").replace(/rose[\s-]+(?:form|double|shaped)/gi, "ROSEFORM").replace(/form(?:al)?[\s-]+double/gi, "FORMAL");
+  const parts = t.replace(/([.;])\s+/g, "$1\n").split("\n").filter(s => !/\b(synonym|orthographic|sports?:|there is also|see also|also a variegated|different reading|erroneous)/i.test(s));
+  const body = parts.map(s => s.replace(/(?:\b(?!with\b|and\b|has\b|have\b)[\w-]+\s+){0,3}\b(?:stamens?|filaments?|anthers?|leaves|leaf|foliage|growth|buds?|style|pistil|stem|petaloids?|calyx|sepals?|veins?|veining|bark|bush|berr\w+)\b(?:\s+(?:is|are|with|of|have|has|and)\s+(?:[\w-]+[\s,]*){0,4})?/gi, " # ")).join(" ");
+  const colors = [];
+  for (const m of body.matchAll(COLOR_WORDS)) {
+    let c = COLOR_OF.get(m[1].toLowerCase().replace(/[\s-]+/g, " "));
+    const before = body.slice(Math.max(0, m.index - 24), m.index);
+    if (c === "p" && /\b(pale|light|soft|delicate|faint\w*|blush)[\s,-]+(\w+[\s-]+)?$/i.test(before)) c = "l";
+    if (c === "r" && /\b(dark|deep|black\w*)[\s,-]+(\w+[\s-]+)?$/i.test(before)) c = "d";
+    if (colors[colors.length - 1] !== c) colors.push(c);
+    if (colors.length > 3) break;
+  }
+  const pattern = /\b(strip|streak|fleck|speckl|dash|lined|pencil)/i.test(body) ? "s"
+    : /\b(border|margin|edge|picotee|rim|fring)\w*\s+(?:\w+\s+){0,2}(?:in |of |with )?(?:white|pink|red|rose|deep|pale|dark|crimson)|(?:white|pink|red|rose)\s+(?:border|margin|edge|picotee|rim)/i.test(body) ? "e"
+    : /\b(blotch|splash|marbl|spott|moir|mottl)|variegated (?:with |by )?(?:white|red|pink|rose)|(?:white|red|pink|rose) variegat/i.test(body) || /variegat/i.test(name) ? "b" : "";
+  let form = "", at = 1e9;
+  for (const [words, code] of FORMS) { const m = body.match(new RegExp("\\b(?:" + words + ")", "i")); if (m && m.index < at) { at = m.index; form = code; } }
+  let size = "";
+  const cm = t.match(/(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?(?:diameter|across|dia\b|diam|wide|in width|x\s*\d+(?:[.,]\d+)?\s*cm\.?\s*(?:deep|in depth|high))/i);
+  if (cm && !/leaf|leaves/i.test(t.slice(Math.max(0, cm.index - 45), cm.index))) {
+    const v = x => parseFloat(x.replace(",", ".")), d = cm[2] ? (v(cm[1]) + v(cm[2])) / 2 : v(cm[1]);
+    size = d < 6 ? "m" : d < 7.5 ? "s" : d < 10 ? "M" : d < 12.5 ? "L" : d < 25 ? "V" : "";
+  }
+  if (!size) {
+    const m = body.match(/\b(very large|large|medium|small|miniature)\b(?:\s*(?:to|-)\s*(?:very )?\w+)?[\s,-]*(?:sized?|flower\w*|bloom\w*|FORMAL|ROSEFORM|semi|single|double|peony|anemone|(?:\w+[\s,]+){0,3}(?:pink|red|white|rose|crimson|scarlet|flower|bloom)\w*)/i);
+    if (m) size = { "very large": "V", large: "L", medium: "M", small: "s", miniature: "m" }[m[1].toLowerCase()];
+  }
+  const season = parts.filter(s => /bloom|flower|season/i.test(s)).join(" ").match(/\b(very early|early|mid[\s-]*season|late|very late)\b(?:\s*(?:to|-|and)\s*(?:the\s+)?(very late|late|mid[\s-]*season|early))?/i);
+  const when = x => !x ? "" : /early/i.test(x) ? "e" : /late/i.test(x) ? "l" : "m";
+  const scent = /\b(fragran|scent|perfum)/i.test(body) && !/(?:no|not|without|lacks?|slight\w*|faint\w*)\s+(?:\w+\s+)?(?:fragran|scent|perfum)|unscented/i.test(body);
+  return { color: colors[0], second: pattern && colors[1], pattern, form, size, season: season && [...new Set(when(season[1]) + when(season[2]))].join(""), scent: scent ? "y" : "" };
+}
+// A line of the register becomes a variety like those that come with the app.
+const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: [], text: r.text || "" };
+
+// Draws a flower of that colour and form, for varieties without a free picture.
+const PAINT = { w: ["#fffaf0", "#d9cfb8"], l: ["#f9cdd8", "#e096ab"], p: ["#ec7f9f", "#c24a70"], r: ["#d62f3f", "#97121f"], d: ["#87182a", "#4f0814"], y: ["#f6e283", "#cdb040"], v: ["#b06bb5", "#7b3a83"], "": ["#e6e2da", "#b9b3a6"] };
+const drawings = new Map();
+function drawFlower(c) {
+  const key = [c.color, c.second, c.pattern, c.form].map(x => x || "").join("-");
+  if (!drawings.has(key)) {
+    const [fill, line] = PAINT[c.color || ""], other = PAINT[c.second || (c.pattern ? (c.color === "w" ? "r" : "w") : "")][0], form = c.form || "s";
+    const petal = (angle, far, long, wide, n) => {
+      const odd = c.pattern === "b" && n % 3 === 1, edge = c.pattern === "e";
+      let s = `<g transform="rotate(${angle.toFixed(1)} 50 50) translate(50 ${(50 - far).toFixed(1)})"><ellipse rx="${wide}" ry="${long}" fill="${odd ? other : fill}" stroke="${edge ? other : line}" stroke-width="${edge ? 2.2 : .6}"/>`;
+      if (c.pattern === "s") s += `<path d="M${-wide * .4} ${-long * .7}L${-wide * .15} ${long * .4}M${wide * .35} ${-long * .75}L${wide * .1} ${long * .3}" stroke="${other}" stroke-width="1.5"/>`;
+      return s + "</g>";
+    };
+    const row = (count, far, long, wide, turn = 0) => Array.from({ length: count }, (_, n) => petal(turn + n * 360 / count, far, long, wide, n)).join("");
+    const stamens = r => Array.from({ length: 16 }, (_, n) => { const a = n * Math.PI / 8, x = 50 + Math.cos(a) * r, y = 50 + Math.sin(a) * r; return `<path d="M50 50L${x.toFixed(1)} ${y.toFixed(1)}" stroke="#f3e3a0" stroke-width="1.2"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.7" fill="#e2a81e"/>`; }).join("") + `<circle cx="50" cy="50" r="${r * .5}" fill="#efc84a"/>`;
+    const shape = {
+      1: () => row(5, 21, 19, 17) + stamens(12),
+      s: () => row(8, 24, 14, 12) + row(7, 16, 12, 10, 24) + stamens(9),
+      a: () => row(8, 24, 14, 13) + row(11, 13, 5.5, 4, 10) + row(8, 8, 5, 3.7, 30) + row(5, 3, 4, 3.4),
+      p: () => row(9, 25, 13, 12) + row(7, 17, 11, 9, 15) + row(6, 10, 8, 6, 40) + row(4, 5, 6.5, 4.5, 10) + Array.from({ length: 5 }, (_, n) => `<circle cx="${(50 + Math.cos(n * 2.4) * 8).toFixed(1)}" cy="${(50 + Math.sin(n * 2.4) * 8).toFixed(1)}" r="1.5" fill="#e2a81e"/>`).join(""),
+      r: () => row(9, 26, 12, 12) + row(8, 19, 11, 10, 20) + row(7, 12, 9, 8, 5) + stamens(4.5),
+      f: () => row(10, 27, 11, 11) + row(9, 21, 10, 9.5, 18) + row(8, 15, 9, 8, 5) + row(6, 9.5, 7, 6.5, 28) + row(4, 4.5, 5, 4.8, 10) + row(1, 0, 3, 2.8),
+      d: () => row(9, 26, 12, 12) + row(8, 19, 11, 10, 20) + row(7, 12, 9, 8, 5) + row(5, 6, 6.5, 6, 30),
+    }[form]();
+    const leaf = a => `<g transform="rotate(${a} 50 50)"><path d="M50 30Q36 14 50 -2Q64 14 50 30Z" fill="#4c7a50"/><path d="M50 28V2" stroke="#86ad84" stroke-width="1"/></g>`;
+    drawings.set(key, "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${leaf(48)}${leaf(-58)}${leaf(168)}${shape}</svg>`));
+  }
+  return drawings.get(key);
+}
+
+const colorText = c => !c.color ? "" : T.camcolors[c.color] + (c.pattern ? T.campatterns[c.pattern](c.second && T.camtints[c.second]) : "");
+const speciesText = from => !from || from === "hybrid" ? T.camhybrid : /^[A-Z]/.test(from) ? T.camgroup(from) : from.endsWith(" hybrid") ? T.camhybridof("C. " + from.replace(" hybrid", ""))
+  : from.includes("×") ? "C. " + from.replace(/× /g, "× C. ") : "Camellia " + (from === "williamsii" ? "× " : "") + from;
+function camPicture(c, big) {
+  const img = el("img");
+  img.alt = "";
+  if (c.photos.length) load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
+  else { img.src = drawFlower(c); img.className = "drawn"; }
+  return img;
+}
+function camTile(c) {
+  const b = button(null, "find", () => { flower = c; go("camellia"); }), img = camPicture(c);
+  img.loading = "lazy";
+  b.append(img, el("span", c.name, "n"), el("span", upper([T.camcolors[c.color], T.camforms[c.form]].filter(Boolean).join(", ").toLowerCase()) || T.camunknown, "d"));
+  return b;
+}
+function camCard() {
+  const b = button(null, "camcard", () => { camWords = ""; places.camellias = 0; go("camellias"); }), img = el("img"), words = el("div");
+  img.src = drawFlower({ color: "r", form: "f" }); img.alt = "";
+  words.append(el("b", T.cam), el("span", T.camcard));
+  b.append(img, words, el("span", "\u203a"));
+  return b;
+}
+const camPlain = s => s.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+const camMatches = words => { const w = camPlain(words); return [...CAM.values()].filter(c => camPlain(c.name).includes(w) || (c.also && camPlain(c.also).includes(w))); };
+const camSort = list => list.sort((a, b) => a.name.localeCompare(b.name, "en"));
+
+let camAsk = 0;
+async function drawCamellias() {
+  const box = $("camgrid");
+  $("camback").replaceChildren(button("\u2039 " + T.back, "quiet", () => history.back()));
+  if ($("camsearch").value !== camWords) $("camsearch").value = camWords;
+  $("camclear").hidden = !camWords;
+  if (!CAM.size) box.replaceChildren(el("p", T.loading, "soft"));
+  await loadCamellias();
+  if (!CAM.size) return box.replaceChildren(el("p", T.noguide, "soft"));
+  $("camtext").textContent = T.cam2(CAM.size);
+  const chips = (id, key, items) => $(id).replaceChildren(...items.map(([value, text, art]) => {
+    const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; drawCamellias(); });
+    if (art) b.prepend(art);
+    b.setAttribute("aria-pressed", camFilter[key] === value);
+    return b;
+  }));
+  const dot = c => { const i = el("i"); i.style.background = PAINT[c][0]; return i; }, icon = form => { const img = el("img"); img.alt = ""; img.src = drawFlower({ color: "p", form }); return img; };
+  chips("camcolors", "color", [["", T.camall], ..."wlprdyv".split("").map(c => [c, T.camcolors[c], dot(c)])]);
+  chips("camforms", "form", [["", T.camanyform], ..."1saprfd".split("").map(f => [f, T.camforms[f], icon(f)])]);
+  chips("cammore", "more", [["", T.camany], ["park", T.campark], ["photo", T.camphoto], ["two", T.camtwo], ["scent", T.camscent]]);
+  const words = camPlain(camWords), more = { "": () => true, park: c => c.park, photo: c => c.photos.length, two: c => c.pattern, scent: c => c.scent }[camFilter.more];
+  const list = camSort((words ? camMatches(camWords) : [...CAM.values()]).filter(c => (!camFilter.color || c.color === camFilter.color) && (!camFilter.form || c.form === camFilter.form) && more(c)));
+  const grid = el("div", null, "grid"), marks = new Map(), jump = $("camletters"), letter = c => (camPlain(c.name)[0] || "#").toUpperCase();
+  jump.hidden = !!words || list.length < 60;
+  grid.append(...list.flatMap(c => {
+    const top = [];
+    if (!jump.hidden && !marks.has(letter(c))) { const h = el("h2", letter(c), "letter"); marks.set(letter(c), h); top.push(h); }
+    return [...top, camTile(c)];
+  }));
+  jump.replaceChildren(...[...marks].map(([a, h]) => button(a, null, () => h.scrollIntoView({ block: "start" }))));
+  const narrowed = camFilter.color || camFilter.form || camFilter.more;
+  box.replaceChildren(el("p", T.camcount(list.length), "soft"), grid);
+  if (narrowed) box.append(button(T.camshowall, "wide", () => { Object.assign(camFilter, { color: "", form: "", more: "" }); drawCamellias(); }));
+  // The rest of the register, as soon as the typing stops.
+  const ask = ++camAsk;
+  if (words.length < 2) return;
+  const rest = el("section");
+  box.append(rest);
+  await new Promise(done => setTimeout(done, 350));
+  if (ask !== camAsk) return;
+  try {
+    const reply = await fetch("/register?q=" + encodeURIComponent(camWords)), found = await reply.json();
+    if (!reply.ok || ask !== camAsk) return;
+    if (!found.all) return rest.append(el("p", T.camwait, "soft"));
+    const others = found.rows.map(fromRegister).filter(c => !list.includes(c)), more = el("div", null, "grid");
+    if (!others.length) return;
+    more.append(...others.map(camTile));
+    rest.append(el("h2", T.camregister, "letter"), el("p", T.camregister2(found.all), "soft"), more);
+    if (found.found > found.rows.length) rest.append(el("p", T.cammany(found.found), "soft"));
+  } catch {}
+}
+
+async function drawCamellia() {
+  const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
+  top.append(button("\u2039 " + T.back, "quiet", () => history.back()));
+  const hero = button(null, "hero"), row = el("div", null, "thumbs"), show = n => {
+    const img = camPicture({ ...c, photos: c.photos.slice(n, n + 1) }, true);
+    img.alt = c.name;
+    hero.replaceChildren(img);
+    if (!c.photos.length) { hero.append(el("span", T.camdrawn, "tag")); hero.disabled = true; }
+    hero.onclick = () => { view(c.name, c.photos); turn(n); };
+    row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
+  };
+  row.append(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
+  row.hidden = c.photos.length < 2;
+  show(0);
+  media.append(hero, row);
+  const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
+  words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
+  if (c.also) words.append(el("p", T.also + c.also, "soft"));
+  names.append(words);
+  const facts = el("dl", null, "facts"), fact = (name, value) => { if (!value) return; const d = el("div"); d.append(el("dt", name), el("dd", value)); facts.append(d); };
+  fact(T.camcolor, colorText(c)); fact(T.camsize, T.camsizes[c.size]);
+  fact(T.camseason, c.season && upper(c.season.length > 1 ? T.camrange(T.camseasons[c.season[0]], T.camseasons[c.season[1]]) : T.camseasons[c.season])); fact(T.camscent2, c.scent && T.yes);
+  fact(T.camspecies, speciesText(c.from)); fact(T.camsince, c.year); fact(T.camland, T.camlands[c.land] || c.land);
+  fact(T.camsee, c.park && T.camsee2); fact(T.camstate, c.gone && c.gone !== "no" && T.camgone);
+  body.append(names, facts);
+  if (c.form) {
+    const how = el("div", null, "how camform"), line = el("div"), about = el("div"), img = el("img");
+    img.src = drawFlower({ ...c, pattern: "", second: "" }); img.alt = "";
+    about.append(el("b", T.camforms[c.form]), el("p", T.camformtext[c.form]));
+    line.append(img, about); how.append(line);
+    body.append(el("h3", T.camform), how);
+  }
+  const text = el("section");
+  body.append(text);
+  await loadCamellias();
+  const near = [...CAM.values()].filter(x => x !== c && x.id !== c.id && c.color && c.form && x.color === c.color && x.form === c.form);
+  near.sort((a, b) => (b.photos.length > 0) - (a.photos.length > 0) || (b.pattern === c.pattern) - (a.pattern === c.pattern) || (b.size === c.size) - (a.size === c.size));
+  if (near.length) {
+    const r = el("div", null, "row");
+    r.append(...near.slice(0, 12).map(camTile));
+    body.append(el("h3", T.camnear), r, button(T.camnearall(near.length + 1), "wide", () => { Object.assign(camFilter, { color: c.color, form: c.form, more: "" }); camWords = ""; places.camellias = 0; go("camellias"); }));
+  }
+  const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
+  link.href = "https://camellia.iflora.cn/"; link.target = "_blank"; link.rel = "noopener";
+  credit.append(T.camcredit, link, ", CC BY 4.0.");
+  body.append(credit);
+  card.append(media, body);
+  const deckbox = el("div", null, "single");
+  deckbox.append(card);
+  if (flower !== c) return;
+  box.replaceChildren(top, deckbox);
+  // What was published about it, in English.
+  const fill = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
+  if (c.text != null) return fill(c.text);
+  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) c.text = r.text || ""; fill(c.text); } } catch {}
+}
+$("camsearch").oninput = () => { camWords = $("camsearch").value; drawCamellias(); };
+$("camsearch").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
+$("camclear").onmousedown = e => e.preventDefault();
+$("camclear").onclick = () => { camWords = ""; drawCamellias(); };
 
 // ---- Quiz ----
 const PARTS = ["leaf", "bark", "fruit", "tree"];
@@ -2911,7 +3342,7 @@ $("vclose").onclick = () => $("viewer").close();
 $("viewer").onclose = () => { $("vimg").turn = null; $("vimg").removeAttribute("src"); };
 
 // ---- Moving between the pages ----
-const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "quiz", "play", "score", "settings"], places = {};
+const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "camellias", "camellia", "quiz", "play", "score", "settings"], places = {};
 let shown = "";
 // A page that stays open for days gets the new version by itself, at a moment
 // when nothing would be lost.
@@ -2938,6 +3369,7 @@ function go(name) { if (location.hash === "#" + name) route(); else location.has
 function route() {
   let name = location.hash.slice(1);
   if (!VIEWS.includes(name) || (name === "result" && !current) || (name === "compare" && !duel) || (name === "tree" && !opened)) name = "home";
+  if (name === "camellia" && !flower) name = "camellias";
   if ((name === "play" && !(game && game.now)) || (name === "score" && !(game && game.log.length))) name = "quiz";
   if ($("viewer").open) $("viewer").close();
   if (newer && newer !== "__VERSION__" && ["library", "guide", "quiz", "settings"].includes(name) && calm() && renew()) return;
@@ -2949,13 +3381,13 @@ function route() {
   document.body.classList.toggle("playing", name === "play");
   clearTimeout(clock);
   const from = name === "result" ? current : name === "compare" ? duel.entry : picking && picking.entry;
-  const tab = from ? (from.opened ? "library" : "home") : name === "tree" || name === "compare" || picking ? (cameFrom === "guide" ? "guide" : "quiz") : name === "play" || name === "score" ? "quiz" : name;
+  const tab = from ? (from.opened ? "library" : "home") : name === "tree" || name === "compare" || picking ? (cameFrom === "guide" ? "guide" : "quiz") : name.startsWith("camellia") ? "guide" : name === "play" || name === "score" ? "quiz" : name;
   document.querySelectorAll(".tabs a").forEach(a => a.hash === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
+  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, camellias: drawCamellias, camellia: drawCamellia, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
   if (!same) {
     scrollTo(0, 0);
     // Back to a list: to where it was left.
-    if ((name === "library" && shown === "result") || (name === "guide" && shown === "tree" && !picking)) Promise.resolve(drawn).then(() => scrollTo(0, places[name] || 0));
+    if ((name === "library" && shown === "result") || (name === "guide" && ["tree", "camellias", "camellia"].includes(shown) && !picking) || (name === "camellias" && shown === "camellia")) Promise.resolve(drawn).then(() => scrollTo(0, places[name] || 0));
     const h = document.querySelector("#view-" + name + " h1");
     if (shown && h) h.focus({ preventScroll: true });
   }
@@ -4415,6 +4847,844 @@ elaeis guineensis|60623473,56883556,122881958|51566891||183738748,1483812,138094
 areca catechu|32796242,145162947|54929491|126323294|30607537,143636124,126320075
 howea forsteriana|157795456,154052660|53591585|71485073,81664212|
 sabal palmetto|147064578,83883682,14780488||83883683|
+""")
+
+CAMELLIAS = read_camellias(r"""# Camellia varieties: those with a free picture, and those in the plant list of the Camellia Park of Locarno.
+# number in the register|name|also called|species|Japanese name|first published|country|colour|second colour|pattern|flower form|size|season|scented|in Locarno|pictures
+# Colour: w white, l light pink, p pink, r red, d dark red, y yellow, v purple. Pattern: s striped, e edged, b blotched.
+# Form: 1 single, s semi-double, a anemone, p peony, r rose form double, f formal double, d double. Size: m s M L V.
+# Season: e early, m middle, l late. The facts come from the Dataset of Camellia Cultivar Names in the World,
+# Wang et al. 2020, https://doi.org/10.5281/zenodo.4305197, CC BY 4.0. Pictures are numbers on Wikimedia Commons.
+28|Ace of Hearts||japonica||1963|USA|r|||s|L|el||y|
+34|Ack-Scent||japonica hybrid||1979|USA|l|||p|L|m|y|y|
+22665|Adelina Patti||japonica||1889|Japan|p|w|e|1||||y|
+22685|Adolphe Audusson||japonica||1910|France|d||s|s|L|||y|
+22687|Adolphe Audusson Variegated||japonica||1941|USA|d|w|b|s|V|m||y|
+22702|Adrien Lebrun||japonica||1843|USA|r|p|s|p|L|||y|
+22742|Ai-no-izumi||rusticana|爱の泉|1975|Japan|l|||f|s|em||y|
+22745|Aitonia|Rosa Simplex|japonica||1825|UK|r||s|1||||y|
+22792|Akashigata||japonica|明石潟|1859|Japan|p|||s|V|em|||60986273,130047173
+22800|Akatsuki-no-kaori||Higo|暁香|1964|Japan|l|||s|M|m||y|
+22819|Akebono||japonica|曙|1931|Japan|l|||1|L|e||y|
+22846|Aki-no-yama||japonica||1789|Japan|w|r|s|1|M|e||y|130353564
+22850|Akita||rusticana||1993|USA|l|||s|M|l||y|
+87|Alba Insignis||japonica||1849|New Zealand|w|||f||||y|
+118|Alba Plena||japonica||1797|China|w|||d|L|||y|203609668,88175360,18506313
+133|Alba Simplex||japonica||1816|Germany|w|p|s|1|M|||y|
+159|Albertii||japonica||1841|China|l|p|s|p||||y|39153386,39153598,180780440
+163|Albino Botti||japonica||1867|Italy|w|r|s|f|V||||43121152
+189|Alexander Hunter||japonica||1941|Australia|r|||1||||y|
+232|Alice Wood||japonica||1960|USA|r|||f|L|em||y|
+275|Alta Gavin||japonica||1962|USA|w|p|e|s|L|ml||y|
+280|Althaeiflora||japonica||1825|UK|r|||p|L||||18506233,180774423,5307350
+324|Ama-no-gawa||japonica|天の川|1859|Japan|w|||s|M|ml||y|
+312|Amalia||japonica||1852|Italy|p|r|s|||||y|
+319|Amalia Servi||japonica||1855|Italy|r|||f|M|||y|
+350|Amelia Brozzoni||japonica||1853|Italy|p|w|s|f||||y|
+402|Andromeda||japonica||1952|Australia|w|r|s|s|L|||y|
+411|Anemoniflora||japonica||1814|China|r|||a|M|||y|41947112,41946977,12537793
+433|Angela Cocchi||japonica||1856|Italy|w|r|s|f|M|m||y|20804737
+476|Ann Blair Brown Variegated||japonica||1977|USA|l|w|b|a|||||46842214
+498|Anna Bruneau||japonica||1880|France|r|||f||||y|
+501|Anna Frost||japonica||1849|Italy|p|||f||||y|
+528|Anne de Bretagne||japonica||1993|France|w|||f||l||y|
+584|Anticipation||williamsii||1962|New Zealand|p|||p|L|el|||91930633,48229580
+594|Antonietta Bisi||japonica||1846|Belgium|w|||f||||y|
+613|Aoi-sangoshō||japonica|青い珊瑚礁|1995|Japan|v|||1|m|m|||145975975,145975981,145975988
+624|Apollo||japonica||1843|Italy|p|||f|L|||y|
+638|April Blush||japonica||1993|USA|l|||s|L|m||y|
+639|April Kiss||japonica||1995|USA|r|||f|s|m|||33440236,61200291,61200292
+641|April Remembered||japonica||1993|USA|w|||s|V|el||y|60986233
+642|April Rose||japonica||1993|USA|r|||f|M|l||y|117985130
+645|April Tryst||japonica||1993|USA|r|||a|L||||61192661,61192665,60986225
+692|Arciduca Carlo||japonica||1855|Italy|w|r|s|f|M|||y|
+761|Asagao||japonica|朝顔|1699|Japan|l|||s||m||y|
+780|Asahi-no-mai||Higo||1912|Japan|r|||1|L|m||y|
+781|Asahi-no-minato||Higo|旭の湊|1912|Japan|r|||1|M|m||y|
+794|Asakura||sasanqua|朝倉|1974|Japan|w|||s|L|e||y|
+808|Ascona||japonica||1985|Switzerland|r|||s|M|||y|
+23696|Ashton's Pride||hybrid||2008|USA|l|||1|||||61104993
+822|Aspasia Macarthur||japonica||1848|Australia|w|||p|L|||y|517522
+873|Auguste Delfosse||japonica||1855|Belgium|r|w|s|f||||y|820073
+917|Autumn Dawn||japonica||1994|USA|p||e|p|M|||y|
+23709|Autumn Spirit||hybrid||2008|USA|p|||p|s|e|||192108548
+927|Ave Maria||japonica||1955|USA|p|||f||||y|
+995|Baby Bear||rosiflora × tsaii||1976|New Zealand|l|||1||||y|
+1000|Baby Pearl||japonica||1980|USA|w|||f|s|m||y|67197899
+1067|Ballet Queen||williamsii||1976|New Zealand|p|||p|L|ml||y|
+1096|Barbara Clark||saluenensis × reticulata||1958|New Zealand|p|||s|M|||y|
+1103|Barbara Hillier||hybrid||1954|UK|p||||L|||y|
+1106|Barbara Mary||japonica||1965|Australia|l|||p|L|em|y|y|
+1116|Barbara Woodroof||japonica||1956|USA|l|||a|M|||y|1875076
+1154|Baronne de Bleichroeder||japonica||1878|Belgium|w|r|s|f|L||||43014426
+1156|Baronne Leguay||japonica||1873|USA|w|d|s|f||||y|
+1194|Beatrice Emily||sasanqua||1957|Australia|w|||p||||y|
+1255|Bella d'Etruria||japonica||1851|Italy|r|w|s|f|L|||y|
+1262|Bella di Chiavari||japonica||1867|Italy|r|||f||||y|
+1267|Bella di Pisa||japonica||1851|Italy|p|w|s|f||||y|
+1285|Bella Lambertii|Bella Lamberti|japonica||1851|Italy|r|||f|L|||y|
+1291|Bella Portuense||japonica||1872|Portugal|l|r|s|f|L|||y|
+1292|Bella Romana||japonica||1856|Italy|p|r|s|f||m||y|86296066
+1298|Bellbird||hybrid||1970|Australia|p|||1|s|||y|
+1310|Belle Jeanette||japonica||1850|France|r|w|s|d|V|m||y|
+1347|Beni-arajishi||rusticana|紅荒獅子|1859|Japan|d|||p||e||y|
+1349|Benibana-cha||sinensis||1957|Japan|p|||1||e|||181798914
+1351|Benibotan|Herme Pink|japonica||1859|Japan|r|||p|L|||y|
+1428|Beniyuki||japonica||1957|Japan|r|||1|s|||y|
+1459|Berenice Boddy||japonica||1947|USA|l|||s|M||||60986266,60986269
+1461|Berenice Perfection||japonica||1965|USA|l|p|e|f|M|m||y|
+1523|Bettie Patricia||sasanqua||1957|USA|p|||r||||y|
+1536|Betty Cuthbert||japonica||1962|Australia|p|||f|L|m||y|63228861
+1555|Betty Ridley||reticulata hybrid||1974|USA|p|||f||e|||91907678
+1559|Betty Sheffield||japonica||1951|USA|w|r|s|s|L|||y|67185453
+1563|Betty Sheffield Coral||japonica||1963|USA|p|||s||ml||y|
+1570|Betty Sheffield Pink||japonica||1956|USA|p|||s|V|ml||y|
+1594|Beverley Caffin Rosea||japonica||1947|Australia|r|||s|||||52136478,62020156
+1610|Bicolor||japonica||1830|UK|p|w|s|1||||y|
+1612|Bicolor de la Reine||japonica||1859|Belgium|p|||f|V||||20801523
+1653|Bill Quattlebaum||japonica||1967|USA|r|||a|V|||y|
+1661|Billie McFarland||japonica||1963|New Zealand|r|||s|V|||y|
+1697|Black Lace||reticulata hybrid||1971|USA|d|||r|M|ml||y|53810577,1875081
+1701|Black Magic||japonica||1991|USA|d|||s||ml||y|
+1722|Blaze of Glory||japonica||1965|USA|r|||a|V|em||y|67197900
+1726|Blood of China||japonica||1938|USA|p|r|b|p|L|ml||y|
+1736|Blue Danube||williamsii||1960|USA|p|||p|M|m||y|
+1751|Blush Purity||japonica||1993|USA|w|l|e|f||ml||y|
+1762|Bob Hope||japonica||1972|USA|d|||s|L|ml||y|19025403
+1766|Bob's Tinsie||japonica||1962|USA|r|||a|m|m||y|41946269,41946216,41945857
+1781|Bokuhan||japonica|卜伴|1719|Japan|r|||a|m|m||y|41946747,41944581,41946368
+1813|Bonomiana||japonica||1858|Italy|w|r|s|f|M||||20793283
+1851|Botanyuki||rusticana|牡丹雪|1967|Japan|w|||s|M|l||y|
+1912|Brigadoon||williamsii||1962|USA|p|||s|L|m|||3804437
+1921|Brigida Rizzini||japonica||1984|Italy|w|r|s|f|M|||y|
+1939|Broceliande||japonica||1993|France|d|||1||em||y|
+1958|Brooksie Anderson||sasanqua||1962|USA|l|||d|s|e||y|
+1979|Brushfield's Yellow||japonica||1970|Australia|w|||a|M|m||y|
+2001|Buddy||japonica||1964|USA|p|||s|M||y|y|
+2986|C. M. Hovey||japonica||1850|USA|r|||f||||y|
+2988|C. M. Wilson||japonica||1948|USA|w|p|e|s|L||||46831676
+2095|California||japonica||1942|Japan|r|||s|L|m||y|
+2133|Camilla Hebert||japonica||1859|Italy|w|||r|L|||y|
+2143|Campari||japonica||1972|USA|p|r|s|f|M|l||y|
+2151|Campbellii (Guichard)|Campbelli|japonica||1894|USA|r|||s||l||y|
+2160|Can Can||japonica||1961|Australia|l|p|e|p|s|||y|
+2173|Candidissima||japonica||1833|Japan|w|||f|M|m||y|
+2181|Candy Cane||japonica||1963|USA|w|r|s|d||em||y|
+2183|Candy Mint||japonica||1987|USA|p|r|s|a|m|m||y|
+2232|Captain Rawes||reticulata||1830|China|p|||s|V||||135512243,135512622
+2235|Cara Mia||japonica||1960|USA|l|||s|V|em||y|
+2255|Cardinal's Cap||japonica||1961|USA|r|||a|m|ml||y|
+2280|Carlotta Grisi||japonica||1848|Italy|r|w|s|f||||y|
+2285|Carlotta Pisani||japonica||1855|Italy|p|||f||||y|
+2304|Carnival Princess||japonica||1971|USA|l|w|e|s|L|m||y|
+2313|Carol Lynn||japonica||1957|USA|w|r|s|s|L|em||y|
+2324|Carolina Franzini||japonica||1855|Italy|w|r|s|f||||y|
+2375|Carter's Sunburst||japonica||1959|USA|l|p|s|s|V|ml||y|
+2376|Carter's Sunburst Blush||japonica||1977|USA|l|p|s|p|V|||y|
+2404|Castagnola||japonica||1852|Italy|p|||f|L|||y|
+2417|Catherine Cathcart||japonica||1938|USA|p|w|b|d||l|||61201695
+2473|Centifolia Alba||japonica||1846|Italy|w|||f||||y|
+2522|Chandleri|Chandleri Rubra|japonica||1825|Australia|r|w|b|a||||y|816867
+2548|Charles Colbert||williamsii||1959|Australia|p|||s|M|||y|157280843
+2562|Charles Michael||williamsii||1951|UK|p|||1|M|||y|
+2572|Charlie Bettes||japonica||1960|USA|w|||s|V|e|||160102969
+2616|Cherries Jubilee||japonica||1983|USA|r|||s|L|m||y|
+2632|Cheryll Lynn||japonica||1967|USA|l|||f|L|m||y|
+2640|Chidan||japonica||1949|China|d|||f|M|||y|
+2733|Chōjiguruma||sasanqua||1789|Japan|p|||1|s|e||y|181799812
+2835|Chūbu-tsukimiguruma||japonica||1972|Japan|p|||1|M|m||y|
+2880|Cinnamon Cindy||japonica × lutchuensis||1974|USA|w|||p|m|el||y|
+2891|Citation||williamsii||1958|UK|l|||s|L|||y|2859413
+2917|Claritas|Elegans Alba|japonica||1836|UK|w|||d||||y|
+2923|Claudia Phelps||japonica||1949|USA|l|w|b|s|L|||y|
+2939|Cleopatra||japonica||1839|USA|d|||a||||y|
+2961|Cloisonné||japonica||1990|USA|l|||s|M|ml||y|
+2965|Clotilde|Principessa Clotilde|japonica||1844|France|w|r|s|f|M|||y|
+3010|Coed||japonica||1963|USA|w|||r||em||y|
+3057|Commander Mulroy||japonica||1962|USA|l|w|e|f|M|m||y|
+3063|Commensa|Reine des Fleurs|japonica||1843|Belgium|p|w|s|f|M|m||y|
+3093|Comte de Gomer|Conte de Gomer|japonica||1860|Italy|l|r|s|f||||y|
+3169|Confetti Blush||japonica||1972|USA|p|r|s|s||||y|
+3173|Confucius||reticulata hybrid||1954|China|p|||s|L|m||y|
+3181|Conquistador||japonica||1959|USA|p|||s|L|ml||y|
+3182|Conquistador Variegated||japonica||1960|USA|p|w|b|||||y|
+3183|Conrad Hilton||japonica||1955|USA|w|||p||||y|
+3199|Conte Bouturlin||japonica||1853|Italy|r|||f|m|ml||y|
+3206|Conte Cicogna|Conte Gian Pietro Cicogna|japonica||1852|Italy|r|w|b|||||y|
+3211|Conte di Cavour|Conte Cavour|japonica||1881|Italy|r|||f|V|||y|
+3241|Contessa Bouturlin||japonica||1845|Italy|p|w|s|f|V|||y|
+3255|Contessa Lavinia Guicciardini|Paolina Guicciardini|japonica||1874|Italy||||||||y|
+3309|Coppelia Alba||williamsii||1962|UK|w|||1|M|m||y|
+3310|Coquettii||japonica||1839|France|r|||f|m|||y|116965223,116965221,25153323
+3311|Coquettina||japonica||1853|Italy|w|r|s|f|L|||y|
+3318|Coral Delight||williamsii||1975|USA|p|||s|M|m||y|
+3355|Cornish Snow||saluenensis × cuspidata||1948|UK|w|||1|s|||y|41943994
+3358|Cornish Spring||japonica × cuspidata||1973|USA|p|||1|m|||y|57513334
+3376|Coronation||japonica||1872|Australia|p|w|b|s||||y|
+3377|Coronation (US)||japonica||1954|USA|w|||s|V|m|||160102971
+3383|Corradino||japonica||1860|Italy|l|w|s|f|||||20825011
+3399|Cotton Tail||japonica||1965|USA|w|||p|m|m||y|
+3410|Countess of Derby||japonica||1856|Italy|p|w|s|d|||||20804717
+3426|Cover Girl||japonica||1964|USA|p|||f|M|ml||y|
+3427|Covina||japonica||1934|USA|r|||s|s|m||y|194110812
+3469|Crimson Candles||reticulata × fraterna||1995|USA|p|||1|M|m|||61200235,61200240,61200241
+3475|Crimson King||sasanqua||1937|Japan|d|||s|L||||53810580
+3476|Crimson Perfection||japonica||1839|Belgium|r|d|e|f|M||||66433102,66433103
+3482|Crinkles||williamsii||1957|Australia|p|||s||m||y|
+3500|Cruciata||japonica||1840|Italy|d|w|e|d|M|||y|
+3516|Cup of Beauty||japonica||1857|USA|w|p|s|f||||y|
+3519|Curtain Call||reticulata||1979|USA|p|||s|V|||y|134704338
+3543|Dahlohnega||japonica||1986|USA|y|||f|M|m||y|21400214,156390493
+3584|Daintiness||williamsii||1971|New Zealand|p|||s|L|m|||55888550
+3707|Daviesii||japonica||1843|UK|r|||f|L|||y|
+3713|Dawn's Early Light||japonica||1985|USA|l|||p|L|el||y|
+3721|Daydream||sasanqua||1948|USA|w|p|e|1|L|||y|
+3725|Dayinhong|Shot Silk|reticulata||1930|China|p|||r|m|||y|
+3733|Dazzler||hiemalis||1960|USA|r|||s|M|e||y|
+3738|De La Reine||japonica||1846|Belgium|w|p|s|f||||y|
+3747|Dear Jenny||japonica||1957|USA|w|||s|L|el||y|
+3749|Debbie||williamsii||1966|New Zealand|p|||a|M|||y|63756365,57548302,2859415
+3760|Debutante||japonica||1930|USA|l|||p|M|e||y|
+3826|Demi-Tasse||japonica||1962|USA|p|||s||||y|
+3849|Desire||japonica||1977|USA|l|p|e|f|L|||y|
+3903|Diddy's Pink Organdie||japonica||1953|USA|p|l|e|f||m||y|
+3943|Dixie Knight Supreme||japonica||1962|USA|d|w|b|s||||y|
+3961|Doctor Burnside||japonica||1962|USA|d|||s|V|m||y|
+4063|Donation||williamsii||1941|UK|p|||s|L|m||y|106190160,106190239
+4092|Donnan's Dream||japonica||1984|USA|w|||f|L|||y|
+4120|Dorothy Culver||japonica||1978|USA|w|||p|V|m|||160102974
+4172|Doutor Balthazar de Mello||japonica||1891|Portugal|p|w|s|f||||y|
+4186|Dr. Burnside||japonica||1962|USA|d|||s|V|m||y|
+4192|Dr. Clifford Parks||reticulata × japonica||1972|USA|r|||a|V|m||y|2859405,3804516,91923386
+4242|Dr. Lilyan Hanchey||japonica||1976|USA|l|||f|M|m|||67197902
+4271|Dr. Tinsley||japonica||1949|USA|l|||s||m||y|2247857,61216671
+4284|Drama Girl||japonica||1950|USA|p|||s|V|m||y|2247866
+4292|Dream Girl||sasanqua × reticulata||1966|USA|l|||s|V|e||y|
+4297|Dresden China||williamsii||1980|New Zealand|l|||p||ml|||67089966
+4304|Drouard Gouillon||japonica||1840|France|w|||p|M|||y|
+4329|Duc de Bretagne||japonica||1846|France|p|w|s|f||||y|
+4372|Duchesse d'Orleans||japonica||1839|Italy|w|r|s|f|L|||y|
+4373|Duchesse de Berry||japonica||1848|Italy|w|||f|M||||3698664,3698660
+4371|Duchesse de Nassau||japonica||1863|Belgium|l|||f|L|m|||45024771
+4389|Duftglöckchen||japonica × lutchuensis||1990|Germany|p|||1|s||y|y|
+4430|Dwarf Shishi||sasanqua||1988|USA|r|||s|s|||y|
+4565|E. G. Waterhouse||williamsii||1955|USA|p|||f||ml||y|51552239,48433834,51656576
+4449|Easter Morn||japonica||1966|USA|p|||s|V|ml||y|
+4484|Ecume de Mer||japonica||1993|France|p|w|e|1|s|em|y|y|
+4488|Ed Combatalade||japonica||1977|USA|r|||f|M|ml||y|
+4509|Edith Linton||japonica||1941|USA|p|||s||||y|
+4568|Egao||Higo|笑顔|1830|Japan|l|||s|M|l||y|
+23632|Egao Corkscrew||vernalis||2002|USA|p|||s|s|em|||91907652
+4604|Eleanor Hagood||japonica||1941|USA|l|||f|M|l||y|
+4639|Elegans||japonica||1830|UK|p|||a|V|||y|60996963
+4636|Elegans Champagne||japonica||1977|USA|w|||a|L|em||y|160102973
+4642|Elegans Splendor||japonica||1971|USA|l|||a||||y|
+4643|Elegans Supreme||japonica||1960|USA|r|||a||ml||y|
+4659|Elena Nobili||japonica||1875|Italy|r|||f||||y|
+4705|Elizabeth de Rothschild||williamsii||1951|UK|p|||d|L|ml||y|
+4710|Elizabeth Dowd Silver||japonica||1974|USA|l|w|s|r|L|||y|
+4720|Ella Ward Parsons||japonica||1968|USA|w|||f|M|||y|
+4748|Ellamine||williamsii||1958|Australia|p|||1|L|m||y|
+4774|Elphinstoniana||japonica||1830|UK|r|w|b||L|||y|
+4779|Elsie Jury||williamsii||1964|New Zealand|p|||p|L|l||y|
+4836|Emma||japonica||1838|UK|w|||d||||y|
+4861|Emmett Pfingstl||japonica||1950|USA|d|||r||||y|
+4872|Emperor||hybrid||1845|UK|l|w|e|r|M|||y|
+4928|Erebo||japonica||1876|Italy|d|||f|L|||y|
+4937|Erin Farmer||japonica||1956|USA|l|||s|L|m||y|
+4946|Erminia Sevesi||japonica||1987|Italy|w|||p|m|l||y|
+5005|Etoile Polaire|Stella Polare|japonica||1861|France|r|w|s|f||||y|
+5015|Eugene Lizé||japonica||1894|USA|w||b|p|L|em||y|
+21769|Eugenia de Montijo||japonica||1986|Spain|r|||f|M|||y|
+5019|Eugenia Parlatore||japonica||1878|Italy|p|r|s|f|V|||y|
+5089|Eximia||japonica||1830|UK|r|||d|m|||y|
+5097|Exquisite (Waterhouse)||sasanqua||1947|Australia|l|||1|||||60433233
+5098|Extravaganza||hybrid||1960|USA|w|r|s|a|L|m||y|
+5105|Ezo-nishiki||Higo|蝦夷錦|1830|Japan|r|p|b|1|L|||y|113876164
+5118|Fair Lass||saluenensis × reticulata||1961|New Zealand|l|||s|||||157327322
+5135|Faith||japonica||1956|USA|p|||p|V|em|||45182990
+5150|Fanny||japonica||1835|Italy|r|||s|L|||y|
+5195|Fashionata Variegated||japonica||1967|USA|p|w|b|||||y|
+5207|Fawn||japonica||1976|USA|p|||s|M|m||y|
+5234|Felice Harris||hybrid||1961|USA|p|||s|L|||y|
+5246|Fenejiao||reticulata||1981|China|p|||s|m|e|||24660559
+5299|Ferruccio||japonica||1851|Italy|p|||f||||y|
+5324|Fimbriata||japonica||1816|China|w|||f||||y|41946961,41946953
+5331|Finlandia||japonica||1941|USA|w|||s|L|em||y|
+5342|Fir Cone Variegated||japonica||1952|USA|d|w|b|s|m|||y|
+5346|Fire Dance||japonica||1980|USA|d|||s|L|m||y|
+5347|Fire Falls||japonica||1953|USA|r|||d||||y|91929904
+5376|Flame||japonica||1940|Japan|r|||s|V|m||y|
+5413|Floradora Girl||japonica||1961|USA|l|||s||||y|
+5513|Forty-Niner||reticulata × japonica||1971|USA|r|||p|V|em||y|
+5539|Fragrant Joy||rusticana × lutchuensis||1983|USA|p|||r|m||y|y|
+5541|Fragrant Pink||rusticana × lutchuensis||1970|USA|p|||p||em|y|y|
+5544|Fragrant Star||japonica||1958|USA|w||||L|m|y|y|
+5570|Francesca da Rimini||japonica||1857|Italy|r|||f||||y|
+5575|Francesco Ferruccio||japonica||1846|France|d|||f||||y|
+5582|Francie L.||saluenensis × reticulata||1964|USA|p|||s|V|||y|
+5592|Francofurtensis||japonica||1834|Germany|r|||f|V|||y|
+5603|Frank Houser||reticulata hybrid||1962|USA|p|||s|V|em|||21400359
+5610|Frankie Winn||japonica||1975|USA|p|||p|V|ml|||23452890
+5614|Frans Van Damme||japonica||1878|Belgium|p|w|s|f|L|||y|
+5626|Fred Sander||japonica||1913|Belgium|r|||s|V|||y|19025277
+5638|Freedom Bell||hybrid||1965|USA|r|||s|M|em||y|
+5659|Frost Prince||hybrid||1979|USA|p|||1|L|e||y|
+5661|Frost Queen||japonica||1973|USA|w|||s||l||y|
+5715|Fuji-no-yuki||hiemalis|不二の雪|1957|Japan|w|||r|L|||y|
+5757|Fukurin-wabisuke||Wabisuke|覆輪佗助|1971|Japan|l|p|e|1||em||y|
+5764|Fukutsuzumi||japonica||1971|Japan|d|||1||l|||45263171
+5773|Fulgens d'Italie|Plutone Vera|japonica||1841|Italy|r|w|s|f||||y|
+5796|Furō-an||japonica||1954|Japan|l|||1|M|||y|
+5862|Galaxie||williamsii||1966|USA|w|p|s|s|M|ml|||57799530,57799532
+5870|Gallant Array||japonica||1957|USA|r|||p||||y|
+5886|Garden Glory||williamsii||1974|USA|p|||r|M|el||y|156860761
+5910|Gauntlettii|Lotus|japonica||1909|Japan|w|||1|L|||y|
+5907|Gay Baby||hybrid||1978|New Zealand|p|||s||||y|
+5914|Gay Chieftain||japonica||1966|USA|p|r|s|p|V|ml||y|
+5917|Gay Marmee||japonica||1959|Australia|l|||s|||||51688055,51717336,59814286
+5930|Gee Homeyer||japonica||1974|USA|p|||f||m||y|
+5963|General Colletti|General Coletti|japonica||1850|Italy|d|w|b|||||y|
+5971|General George Patton||japonica||1946|USA|p|||f|L|||y|
+5979|General Lamoricière||japonica||1909|France|l|||f||||y|
+5981|General Leclerc||japonica||1920|France|d|||p|L|||y|
+6078|Georges Durivault||japonica||1993|France|r|||p|L|||y|
+6109|Gertrude Jekyll||japonica||1995|UK||||||||y|
+6148|Giardino Santarelli||japonica||1862|Italy|r|w|s|f|V|||y|
+6149|Giardino Schmitz||japonica||1861|USA|l|w|e|f||||y|
+6159|Gigantea|Kelvingtonia|japonica||1830|France|p|r|b|s|L|||y|1875213
+6161|Gigantea Red||japonica||1945|France|r||||V|l||y|
+6202|Ginryū||vernalis|銀竜|1789|Japan|w|||s||||y|
+6219|Giovanna Barbara||japonica||1991|Italy|p|||s|M|ml||y|
+6271|Giuseppe Traverso||japonica||1978|Italy|p|r|s|r|M|m||y|
+6274|Giuseppina Mercatelli||japonica||1881|Italy|w|r|s|f|L|||y|
+6279|Glacier||japonica||1972|Australia|w|||s||||y|
+6293|Gladys Wannamaker||japonica||1958|USA|l||||V|m||y|
+6306|Glenn's Orbit|Glen's Orbit|williamsii||1962|UK|r|||s|M|||y|
+6323|Gloire de Nantes||japonica||1894|USA|p|||s|M|e||y|
+6331|Gloria del Verbano||japonica||1845|Italy|r|w|s|f||||y|
+6384|Golden Fleece||williamsii||1966|USA|w|||p||ml||y|
+6428|Goshozakura||sasanqua||1898|Japan|w|r|e|1|s|||y|
+6442|Governor Mouton||japonica||1934|USA|r|w|b|s|L||||41946704,41946701
+6476|Grady's Egao||sasanqua||1995|USA|l|||s||||y|
+6482|Granada||japonica||1969|USA|r|||s|V|m||y|
+6493|Grand Marshal||japonica||1988|USA|d|||a|M|||y|
+6496|Grand Prix||japonica||1968|USA|r|||s|V|m||y|820081,19025548
+6498|Grand Slam||japonica||1962|USA|d|||a|V|m||y|
+6500|Grand Sultan|Gran Sultano|japonica||1841|USA|r|||f||||y|
+6532|Granthamiana||granthamiana||1956|UK|w|||1|V||||153484025,153484028
+6581|Gubijin||japonica|虞美人|1971|Japan|p|||p|M|||y|
+6597|Guilio Nuccio||japonica||1955|USA|p|||s|V|em||y|
+6639|Guthriana||japonica||1844|Belgium|p|v|s|f|L|||y|
+6650|Gwenneth Morey||japonica||1963|Australia|w|||a|M|ml||y|160102975
+6702|Hagoromo||japonica||1695|Japan|p|||s|L|||y|41947072,41944737,41947160
+6732|Hakubotan||japonica|白牡丹（関東）|1879|USA|w|||p|L|l||y|
+6744|Hakuhan-kujaku||japonica||1966|Japan|w|r|b|s||m||y|41943852
+6758|Hakurakuten||japonica|白楽天|1934|Japan|w|||1|m|m||y|
+6772|Hakusen||Higo|白扇|1964|Japan|w||||L|||y|
+6778|Hakushū||japonica|伯州|1979|Japan|w|||1|M|e||y|
+6783|Hakutaka|Higo-hakutaka|Higo||1800|Japan|w||||L|||y|
+6836|Hanadaijin-benten||sasanqua||1983|USA|p|||1|L|e||y|
+6910|Hanatachibana||japonica||1859|Japan|p|w|s|s|L|ml||y|
+6940|Happy Higo||japonica||1990|USA|r|||1|V|m||y|
+6941|Happy Holidays||japonica||1984|USA|l|||f|L|em||y|
+6969|Harold L. Paige||japonica × reticulata||1974|USA|r|||p|V|l||y|
+7025|Haru-no-utena||japonica|春の台|1841|Japan|l|p|s|s|L|l||y|
+7089|Hatsukari||Wabisuke||1859|USA|p|w|s|1|s|e||y|
+7123|Hatsuwarai||Higo||1956|Japan|l||||L|l||y|
+7131|Hawaii||japonica||1961|USA|l|||p|V|em||y|
+7218|Helen Bower||japonica||1963|USA|r|||r|V|ml||y|
+7284|Henry E. Huntington||reticulata||1994|USA|p|||s|V|||y|
+7496|Hi-no-hakama||sasanqua|緋の袴|1898|Japan|p|||1|M|||y|
+7354|High Fragrance||hybrid||1985|New Zealand|w|||p|M|ml|y|y|91929917
+7368|High Wide'n Handsome||japonica||1960|USA|p||s|s|V|||y|
+7382|Higo-kyō-nishiki||Higo||1912|Japan|w|r|s||M|||y|
+7390|Higo-ōzeki||Higo|肥後大関|1971|Japan|r|||1|L|||y|
+7425|Hikarugenji|Herme|japonica||1859|Japan|p|w|s|p||ml||y|6761570
+7441|Himatsuri||rusticana||1960|Japan|r|w|b|p|s|m||y|
+7462|Hime-shirayuki||rusticana||1968|Japan|w|||s|s|ml||y|
+7475|Hina-wabisuke||Wabisuke|皺佗助|1968|Japan|p|||1|s|el||y|
+7507|Hinomaru||Higo|日の丸|1912|Australia|p|||1|M|l||y|
+7533|Hiodoshi||Higo|緋威|1912|Japan|r|||1|L|||y|
+7545|Hippolyte Thoby||japonica||1971|France|r|||f||ml||y|
+7576|Hiryū-nishiki||vernalis||1935|Japan|r|w|b|r||||y|
+7589|Hishikaraito||japonica|菱唐糸|1844|Japan|r|||a|M|l||y|91929303
+7667|Holly Bright||japonica||1985|USA|p|||s|L|||y|
+7691|Honeymoon||nitidissima hybrid||1991|USA|w|||s|M|l||y|
+7793|Hopkin's Pink||japonica||1946|USA|l|r|s|p|m|ml||y|
+7822|Hōsenji||japonica|宝専寺|1979|Japan|p|||1|s||||146266375,146266415
+7892|Howard Asper||reticulata × japonica||1965|USA|p|||p|M|m||y|
+7978|Humilis||japonica||1826|UK|w|||||||y|
+8033|Ice Follies||williamsii × oleifera||1992|USA|p|||s|L|l|||106220529
+8056|Ichiraku||rusticana|一楽|1966|Japan|w|||1|s|l||y|
+8067|Ida Borrini||japonica||1853|Italy|p|w|e|d|M|||y|
+8091|Ignea||japonica||1835|France|d|||d||||y|
+8131|Il Cigno||japonica||1845|Italy|w|||f|M|m||y|
+8138|Il Gioiello||japonica||1867|Italy|r|w|s|f|s|||y|
+8146|Il Tramonto||japonica||1858|Italy|r|p|s|f|L||||116449502,824937
+8173|Imakumagai||Higo||1912|Japan|p|||1|L|||y|
+8179|Imbricata Alba||japonica||1834|UK|w|p|s|f||||y|
+8194|Imbricata Rubra||japonica||1882|UK|r|||f||||y|56905105
+8226|Imura||japonica||1938|USA|w|||s|V|||y|
+8230|In the Pink||japonica||1971|USA|p|||f|M|ml|||64798748
+8252|Incarnata||japonica||1812|China|l|||f|M|||y|
+8254|Incomparabile||japonica||1928|Italy||||f||m||y|
+8288|Inspiration||hybrid||1954|UK|d|||s||||y|
+8294|Interval||reticulata hybrid||1972|USA|p|||s|V|||y|
+8358|Isabella Spinola||japonica||1849|Italy|r|w|s|f|L|||y|
+8368|Isaribi||hybrid|漁火|1982|USA|p|||s|m||||61094216
+8391|Island Sunset||hybrid||2006|USA|p|||s|M|ml|||194110672
+8418|Italiana||japonica||1855|Italy|r|||d|L|||y|
+8498|Izumusume||japonica||1979|Japan|d|||1|s|||y|
+8850|J. J. Whitfield||japonica||1950|USA|d|||s|L|||y|
+8527|Jackpot||hybrid||2006|USA|p|||s||||y|
+8528|Jacks||japonica||1963|USA|p|||f|M|ml||y|
+8529|Jacksonii||japonica||1849|UK|r|w|s|f||||y|
+8551|James Lockington||japonica||1966|New Zealand|w|||f|||||160102978
+8585|Janet Waterhouse||japonica||1952|Australia|w|||s|L|||y|62066234,62271902,63228834
+8606|Japanese Fantasy||hybrid||1988|USA|w|p|e|1|s||||61200208,61200213
+8642|Jean Clere||japonica||1969|New Zealand|w|||p||||y|
+8672|Jean-Jacques Audubon||japonica||2003|France|r|||s||||y|
+8651|Jean Laborey||japonica||1995|USA|r|||1|M|em||y|
+8655|Jean May||sasanqua||1951|USA|l|||s|m|||y|
+8656|Jean Milhet||japonica||1949|USA|w|||d|M|||y|
+8662|Jean Pursel||reticulata × japonica||1975|USA|v|||p||ml||y|
+8682|Jeffrey Hood||japonica||1971|USA|p|||a||e||y|
+8685|Jenefer Carlyon||williamsii||1973|UK|p|||s|L||||56905106
+8799|Jingle Bells||japonica||1858|USA|r|||a||||y|
+8836|Jitsugetsusei||Higo|日月星|1955|Japan|w|r|b|1|M|||y|
+8839|Jiuqu||japonica||1959|Japan|r|||f|M|||y|
+8935|Jonathan||japonica||1967|USA|p|||s|L|m||y|
+8958|Joshua E. Youtz||japonica||1950|Japan|w|||s|L|||y|
+8992|Jubilé||japonica||1891|Belgium|p|w|b||M|||y|
+9040|Julia Drayton|Purple Dawn, Purple Emperor|japonica||1908|USA|d|||f|V|ml||y|60997035,60997038
+9048|Julia Wilson||japonica||1968|USA|l|||s|M|||y|
+9105|Jury's Yellow||williamsii||1976|New Zealand|w|||a|m|el||y|160102977,32128380
+9116|Justine Heurtin||japonica||1886|France|w|||f||||y|
+9168|Kagirohi||hybrid|かぎろひ|1998|Japan|y|||p|M|l|||91907664,91929897
+9226|Kamakura-shibori||vernalis|鎌倉絞|1958|Japan|r|w|b|1|s|||y|
+9272|Kanjirō||hiemalis|勘次郎|1954|Australia|p|||s|L|||y|53810567,53508922
+9401|Kasugayama||rusticana|春日山|1966|Japan|r|w|b|s|L|||y|
+9428|Kate Sheppard||japonica||1992|New Zealand|w|||a|s|el|||113078434
+9438|Katherine Nuccio||japonica||1949|USA|r|||f|M|||y|
+9458|Katie||japonica||1979|USA|p|||s|V|em||y|
+9572|Kewpie Doll||japonica||1971|USA|l|||a|m|m||y|
+9590|Kick-Off||japonica||1962|USA|l|||p|V|em||y|
+9650|Kimberley||japonica||1914|USA|r|||1|m|||y|
+9691|Kingyo-tsubaki||japonica||1789|USA|r|||1||||y|
+9762|Kirin-no-homare||rusticana|麒麟の誉|1956|Japan|d|||p|M|m||y|
+9804|Kitty||japonica||1955|USA|w|p|e|f|s|l||y|
+9831|Kōbai||japonica|紅梅|1789|Japan|r|||1||||y|
+10014|Konronkoku||japonica|崑崙黒|1925|Japan|d|||p|M|ml||y|
+10077|Koshi-no-fubuki||rusticana|越の吹雪|1956|Japan|r||s|1|s||||22954066
+10081|Koshi-no-hime||rusticana||1956|Japan|w|||1|m|m||y|
+10127|Koto-no-kaori||lutchuensis hybrid|古都の香|1990|Japan|r|||1|||y|y|
+10161|Kramer's Beauty||japonica||1981|USA|r|||p|M|m|y|y|
+10163|Kramer's Fluted Coral||saluenensis hybrid||1984|USA|l|||s|m|ml||y|
+10165|Kramer's Supreme||japonica||1957|USA|r|||p|L|m|y|y|
+10196|Kumagai||Higo||1830|Japan|d|||1|V|||y|
+10206|Kumasaka||japonica|熊坂|1695|Japan|p|||p|L|l||y|61189860,61189862,61189865
+10221|Kuni-no-hikari||Higo|国の光|1961|Japan|r|||1|L|m||y|
+10243|Kuro Delight||japonica||1999|USA|d|||s|L||||61165491
+10264|Kuro-tsubaki||japonica|黒椿|1829|Japan|d|||s||l||y|
+10352|L'Avvenire||japonica||1851|USA|r|||f|M|||y|
+10423|La Sonnambula||japonica||1862|Italy|p|||f||||y|3804444
+10461|Lady Campbell||japonica||1934|USA|r|||r|M|||y|
+10492|Lady Gowrie||williamsii||1952|Australia|p|||s|V||||61777366,61646415,61646414
+10508|Lady Kay||japonica||1950|USA|r|w|b|s|L|||y|91935273
+10513|Lady Laura||japonica||1974|USA|p||b|p||m|||61201835,61201839,61201844
+10516|Lady Loch||japonica||1889|USA|p|w|e|p||||y|
+10566|Lady's Maid||williamsii||1962|Australia|l|||s|M|m||y|
+10554|Lady Vansittart||japonica||1887|France|w|p|s|s|M||||58013260,92945181,58013457
+10582|Lalla Rookh||japonica||1894|USA|p|w|b|f|L|||y|
+10618|Lasca Beauty||reticulata × japonica||1974|USA|l|||s||m||y|
+10625|Latifolia||japonica||1834|USA|r|||s|M|||y|
+10671|Laurie Bray||japonica||1955|Australia|l|||s|L|em||y|
+10685|Lavinia Maggi|Contessa Lavinia Maggi|japonica||1858|Italy|w|d|s|f|V|||y|87099999,189182137
+10708|Le Lys||japonica||1914|Belgium|w|||r|M|||y|
+10760|Lemon Drop||japonica||1981|USA|w|||f|m|||y|
+10778|Leon Leguay||japonica||1941|France|r|||s|L|m||y|
+10802|Leopold 1er||japonica||1848|Belgium|r|||d|||||20806254
+10863|Liberty Bell||japonica||1941|USA|w|||p|L|||y|
+10891|Lila Naff||reticulata hybrid||1967|USA|l|||s|L|m||y|
+10952|Linda Rosazza||japonica||1858|Italy|w|||f|||||3804460
+10958|Lindleyi||japonica||1830|UK|p|||s|L||||137883455,137883456
+10978|Lipstick||japonica||1981|USA|d|r|e|a|m|m||y|
+10999|Little Bo Peep||japonica||1982|USA|l|||f|s|m||y|
+11012|Little Lavender||williamsii||1965|USA|p|||a|m|m||y|
+11015|Little Man||japonica||1954|USA|w|||f|s|m||y|
+11018|Little Michael||japonica||1981|USA|w|||s|s|||y|
+11020|Little Pearl||sasanqua||1972|USA|w|||s|M|||y|
+11065|Loki Schmidt||hybrid||2005|Germany|w|p|e|1|s|m||y|
+11126|Louis Sander||japonica||1965|France|p|||p||||y|
+11165|Lovelight||japonica||1962|USA|w|||s|V|m||y|67197907
+11208|Lucky Star||williamsii||1995|USA|l|||s||ml||y|
+11218|Lucy Hester||japonica||1960|USA|p|||s|V|m||y|
+11345|Madame de Strekaloff||japonica||1853|Italy|l|p|s|f||||y|
+11361|Madame Henri Cormerais||japonica||1986|France|w|||s|M|||y|
+11369|Madame Lebois||japonica||1853|France|d|v|e|f|V|||y|
+11374|Madame Lourmand||japonica||1910|France|w|||||||y|
+11377|Madame Martin Cachet||japonica||1914|France|p|||p|L|||y|
+11391|Madame Pépin||japonica||1858|Italy|r|l|e|d||||y|
+11438|Madoni||japonica||1844|Italy|w|r|s|f|L|||y|
+11456|Magali||japonica||1914|Belgium|p|||1||||y|71326940
+11496|Mahogany Glow||japonica||1953|USA|d|||f|M||||67197905
+11551|Maliflora||maliflora||1827|Japan|l|||s|m|||y|
+11565|Mamithé||japonica||2003|France|r|||1||||y|
+11567|Man Size||japonica||1961|USA|w|||a|m|m||y|160102979
+11666|Marchesa Margherita Serra||japonica||1879|Italy|v|||f|L|||y|
+11686|Marchese Tornielli||japonica||1851|Italy|p|d|s|d|L|||y|
+11691|Marchioness of Exeter||japonica||1838|USA|p|||f|V|||y|25100650
+11713|Margaret Davis||japonica||1963|Australia|w|p|e|p||||y|41946135,41947116
+11738|Margaret Short||japonica||1956|USA|p|||s||m||y|
+11743|Margaret Waterhouse||williamsii||1955|Australia|p|||s|M|m|||61568845,61778688
+11760|Margherita Coleoni||japonica||1865|France|r|||f||||y|
+11782|Marguerite Gouillon||japonica||1839|France|l|r|s|p|M|||y|
+11796|Maria Antonietta||japonica||1843|Italy|p|r|s|f|M|||y|
+11797|Maria Bagnasco||japonica||1891|Italy|l|w|e|f|L|||y|
+11828|Marian Mitchell||japonica||1942|USA|r|||s|L|l||y|
+11830|Mariana||japonica||1866|Australia|r||s|d||||y|
+11847|Marie Bracey||japonica||1957|USA|p|||s|V|e||y|
+11848|Marie Bracey Variegated||japonica||1961|USA|p|w|s|||||y|
+11852|Marie Curie||japonica||1993|France|p|||s|L|m||y|
+11861|Marie Mackall||japonica||1981|USA|l|||r|L|m||y|
+11864|Marie Morren|Maria Morren|japonica||1847|Belgium|p|||f|L|||y|
+11903|Marion Hatcher||japonica||1980|USA|r|||f|M|ml||y|
+11913|Marjorie Magnificent||japonica||1949|USA|l|||s||em||y|
+11923|Mark Alan||japonica||1958|USA|r|||s|V|em||y|67197908
+11949|Maroon and Gold||japonica||1960|USA|d|||p|s|l||y|
+12045|Mary Caroni||japonica||2005|Germany|r|||a|s|m||y|
+12049|Mary Christian||williamsii||1942|UK|p|||1|s|||y|2859422
+12119|Mary Phoebe Taylor||williamsii||1975|New Zealand|l|||p|V|em||y|
+12137|Mary Williams||reticulata||1942|China|p|||1|V|||y|
+12146|Masayoshi||japonica|正義|1788|Japan|r||s|s|L||||130353565
+12154|Massee Lane||reticulata hybrid||1974|USA|r|||a|V|m|||46831266
+12178|Mathotiana||japonica||1847|Belgium|r|||f||||y|747796,135260186
+12179|Mathotiana Alba||japonica||1858|Belgium|w|p|s|f|L|||y|3693661
+12180|Mathotiana Rosea||japonica||1874|UK|p|||f|L|l||y|
+12182|Mathotiana Supreme||japonica||1951|USA|d|||s|V|||y|
+12226|Matterhorn||japonica||1981|USA|w|||f|L|m||y|
+12228|Mattie Cole||japonica||1955|Australia|p|||1|L|m||y|
+12359|Melinda Hackett||japonica||1968|USA|p|||a|L|em||y|
+12389|Memphis Belle||japonica||2006|USA|r|w|b|s|L|m||y|
+12405|Mercury Supreme||japonica||1962|USA|r|w|b|s|||||46863390
+12419|Merrillees||japonica||1957|Australia|w|||p|L|m|||62097462,62271774,62317283
+12420|Merry Christmas||japonica||1991|USA|r|w|e|1|M|em||y|
+12429|Metallica||japonica||1877|Australia|v|||f|L|m||y|
+12457|Michelangelo||japonica||1855|Italy|r|w|s|f|L|||y|
+12477|Midnight||japonica||1965|USA|d|||s|L|m||y|
+12478|Midnight Lover||sasanqua||1995|USA|r|||1|s|m||y|175160335
+12487|Midnight Magic||japonica||1986|USA|d|||p|L|l||y|
+12489|Midnight Serenade||japonica||1973|USA|r|||1|M|ml||y|
+12524|Mikenjaku|Nagasaki|japonica||1859|Japan|r|w|b|s|L|ml||y|
+12532|Mikuni-no-homare||Higo|御国の誉|1961|Japan|p|w|s|1|L|ml||y|2247874
+12542|Mile-Endi||japonica||1839|UK|r|||||||y|
+12549|Milo Rowell||reticulata × japonica||1968|USA|p|||s|V|m||y|
+12569|Minato-no-akebono||hybrid|港の曙|1989|Japan|r|||1|s|em|y|y|
+12572|Minato-no-haru||hybrid|港の春|1987|Japan|p|||1|s|ml|y|y|
+12580|Mine-no-yuki||japonica||1789|Japan|w|||d|M|||y|
+12741|Miss Minnie Merritt||japonica||1873|Belgium|l|w|s|f|||||43121403
+12765|Miss Tulare Variegated||reticulata||1977|USA|r|w|b||V|||y|
+12766|Miss Universe||japonica||1960|USA|w|||d|L|ml||y|
+12824|Miyakodori||japonica|都鳥|1841|Japan|w|||s|L|||y|
+12871|Mizuyoshi||rusticana|水吉|1968|Japan|w|||d|s||y|y|
+12924|Momijigari||japonica||1859|Japan|r|||d|L|m||y|
+12941|Momoiro-bokuhan||japonica|桃色卜伴|1960|Japan|p||s|a|m|em||y|
+12950|Momoji-no-higurashi||japonica|百路の日暮|1971|Japan|p|r|s|s|L|ml||y|
+12972|Mona Jury||williamsii||1976|New Zealand|p|||p||el|||57533488
+12992|Monjusu||japonica|紋襦子|1859|Japan|r|w|b|s|M|l|||55892998
+13005|Monsieur Faucillon||japonica||1873|USA|p|||f||||y|
+13016|Mont Blanc||japonica||1843|Belgium|w|||d||||y|
+13040|Montironi|Montironi Alba|japonica||1841|USA|w|||f||||y|
+13077|Morning Glow||japonica||1948|USA|w|||f|L|||y|61201792,61201800
+13090|Moshio||japonica|藻汐|1788|Australia|r|||s|L|m||y|
+13157|Mrs D. W. Davis||japonica||1953|USA|p|||s|V|m||y|
+13158|Mrs D. W. Davis Descanso||japonica||1972|USA|l|||p||||y|
+13154|Mrs Dombrain||japonica||1866|Belgium|l|||f|L||||45024648
+13189|Mrs H. Boyce||japonica||1900|Australia|l|w|e|||ml||y|
+13271|Mrs Tingley||japonica||1948|USA|p|||f|L|em||y|
+13311|Muon-no-yuki||japonica|無音の雪|1989|Japan|l|||1|s|em|||146032664,146032699
+13312|Murage||japonica|村下|1989|Japan|r|||1|s|m|||131566869,131566868
+13393|My Darling||japonica||1947|USA|l|||1|s|m||y|
+13516|Nanakomachi||Higo||1912|Japan|p|r|s|1|M|||y|
+13520|Nanbankō||japonica||1971|Japan|d|||s|L|||y|
+13523|Nancy Bird||japonica||1952|Australia|l|||s||||y|61569148
+13604|Narumigata||sasanqua|鳴海潟|1898|Australia|w|r|e|1|M||y|y|
+13634|Navajo||sasanqua||1956|Japan|r|w|e|s|L|||y|
+13635|Nazionale Benucci|Nazionale|japonica||1851|Italy|r|w|s|f|M|||y|
+13694|New Dawn||sasanqua||1993|France|p|||||e||y|
+13722|Nicky Crisp||pitardii × japonica||1979|New Zealand|l|||s|L|el||y|
+13733|Night Rider||hybrid||1984|New Zealand|d|||s||ml||y|
+13797|Ninfa del Tebro||japonica||1858|Italy|l|p|s|f|L|||y|
+13812|Nioi-fubuki||Higo|匂吹雪|1971|Japan|l|w|s|1|L|m|y|y|
+13843|Nishiki-shikō||Higo|錦司香|1912|Japan|p|w|s|||l||y|
+13867|Nobilissima||japonica||1836|USA|w|||p||||y|1863089,86296127
+13898|Nokogiriba-tsubaki||japonica|鋸葉椿|1859|Japan|r|||1|s|||y|
+13908|Nonie Haydon||pitardii hybrid||1990|New Zealand|p|||p|M|ml|||91923371
+13959|November Pink||williamsii||1950|UK|p|||1||||y|58016724
+13977|Nuccio's Cameo||japonica||1983|USA|p|||r|L|el||y|19025288,61201784
+13979|Nuccio's Carousel||japonica||1988|USA|l|||s|L|el||y|
+13980|Nuccio's Gem||japonica||1970|USA|w|||f|L|em||y|
+13981|Nuccio's Jewel||japonica||1978|USA|w|||p|M|ml||y|21400218
+13982|Nuccio's Pearl||japonica||1978|USA|l|||f|M|ml||y|91938786
+13984|Nuccio's Ruby||reticulata||1974|USA|r|||s|V|m||y|
+14037|Nymph||lutchuensis × japonica||1982|New Zealand|l|||s|m|el||y|
+14276|Ō-niji||japonica||1932|Japan|p|w|b|s|L|||y|
+14158|Ōkan||Higo|王冠|1982|Japan|w|||1|L|m||y|
+14181|Oki-no-nami||japonica|沖の浪|1710|Japan|l|p|s|s|M|m||y|
+14224|Olivetana||japonica||1851|Italy|l|w|s|f|L|||y|
+14291|Onore del Monte||japonica||1857|Italy|p|w|s|f|L|||y|
+14298|Oo-La-La||japonica||1991|USA|p|r|s|1|M|el||y|
+14314|Orandakō||japonica|オランダ紅|1739|Japan|v|w|s|d||ml||y|
+14322|Orchid Princess||williamsii||1987|USA|l|||s|L|ml||y|
+14379|Oscar Borrini||japonica||1888|Italy|w|p|s|f||||y|
+14389|Oshima White||japonica||1995|USA|w|||1|s|m||y|
+14434|Otohime||sasanqua|乙姬|1898|Japan|p||||M|||y|
+14442|Otome|Frau Minna Seidel, Pink Perfection|rusticana||1968|Japan|l|||f|s|ml||y|710687,26891138,86507713
+14456|Otto Hopfer||reticulata × japonica||1972|USA|r|||s|L|m||y|
+14502|Owen Henry||japonica||1965|USA|l||||V|em||y|
+14566|Pale Moonlight||sasanqua||1955|Japan|v|||s|L|||y|
+14574|Pallade||japonica||1841|Italy|l|p|s|p|L|||y|
+14642|Paolina Maggi|Contessa Paolina Maggi|japonica||1855|Italy|w|p|s|f||||y|
+14651|Papaver||sasanqua||1948|USA|l|||1|L|||y|
+14666|Paradise Audrey||sasanqua||1995|Australia|p|||s|s|e||y|
+14668|Paradise Barbara||sasanqua||1997|Australia|r|w|e|1|M|em||y|
+14677|Paradise Gillian||sasanqua||1997|Australia|w|r|e|p|M|em||y|
+14678|Paradise Glow||sasanqua||1995|Australia|p|||1|L|||y|53508927
+14687|Paradise Joan||sasanqua||1995|Australia|r|||p|L|||y|
+14695|Paradise Pearl||sasanqua||1992|Australia|w|||s||||y|
+14702|Paradise Sayaka||sasanqua||1995|Australia|w|p|e|1||e||y|
+14717|Parc de Saumarez||japonica||1993|France|p|||a|s|m||y|
+14794|Paul Jones Supreme||japonica||1968|Australia|w|r|s|s||||y|
+14795|Paul Maymou||japonica||1993|France|r|||s|M|m||y|
+14796|Paul Plantiveau||japonica||1993|USA|p|||1|M|em|y|y|
+14824|Peach Blossom||sasanqua||1958|USA|l|||s|||||47092406
+14834|Pearl Harbor||japonica||1945|USA|r|||s|L|l||y|
+14837|Pearl Maxwell||japonica||1948|USA|p|||f|M|ml||y|
+14841|Pearl's Pet||japonica||1958|USA|r|||a|m|em||y|
+14967|Pharaoh||reticulata||1972|USA|p|||p|V|m||y|
+15038|Pietro Bouturlin||japonica||1867|Italy|r|||f|L||||43121571
+15041|Pilida||japonica||1944|Australia|r|||a|M|m||y|61611957
+15114|Pink Granthamiana||granthamiana hybrid||1993|USA|p|||1|L|||y|
+15117|Pink Icicle||oleifera hybrid||1987|USA|l|||p|L|m|||61004812,61215840
+15130|Pink Parade||japonica||1974|USA|l|||s||m||y|
+15223|Planipetala||japonica||1851|Italy|w|||f|||||20835952
+15224|Plantation Pink||sasanqua||1948|Australia|p|||1|L|||y|68518854,58008775,58030937
+15249|Polar Bear||japonica||1957|Australia|w|||s|L||||63206751
+15282|Pompone|Pomponia|japonica||1815|Japan|p|w|s|p|M|||y|
+15301|Pomponia Rubra||japonica||2003|Italy|r|||s|M|m||y|
+15349|Pozzi Vera||japonica||1851|Italy|r|l|b|f|L||||20806066
+15372|Premier||japonica||1966|USA|r|||p||ml||y|
+15382|Presidente Antonio Sevesi||sasanqua||1992|Italy|p|||s|s|e||y|
+15394|Preston Rose||japonica||1840|France|p|||d|M|||y|
+15417|Prima Ballerina||japonica||1983|USA|w|||s|L|ml||y|
+15440|Prince Eugene Napoleon|Papa Pio IX|japonica||1859|Belgium|r|||f|m|m||y|
+15441|Prince Frederick William||japonica||1872|Australia|l|||f||e|||37003992
+15486|Princesse Baciocchi|Principessa Baciocchi|japonica||1842|Italy|d|||f||||y|
+15567|Professor Sargent|Prof. Charles S. Sargent|japonica||1908|USA|d|||f|M|e||y|
+15573|Professore Filippo Parlatore||japonica||1860|Italy|p|l|s|p|M|||y|
+15574|Professore Giovanni Santarelli|Prof. Giovanni Santarelli|japonica||1860|Italy|w|p|s|d|M|||y|
+15639|Purity||japonica||1878|Australia|w|||r||||y|
+15711|Que Será Será||japonica||1982|USA|p|||s|V|m||y|
+16191|R. L. Wheeler||japonica||1949|USA|p|||s|V|||y|57513337,115314983,61194594
+15789|Rainbow||sasanqua||1956|Japan|w|p|e|1||||y|
+15913|Red Crystal||reticulata × japonica||1984|New Zealand|r|||1|V|m||y|
+15924|Red Ensign||japonica||1955|Australia|r|||1|V||||157327330
+15934|Red Hot||japonica||1959|USA|r|||p|s|m||y|
+15956|Red Rogue|Red Rouge|japonica||1963|USA|d|||a|V|||y|
+16017|Reigyoku||rusticana|麗玉|1956|Japan|r|||1|M|m||y|
+16022|Reikanji-ezo-nishiki||japonica||1972|Japan|w|r|s|1|M|||y|
+16232|Robin Rise||williamsii||1982|Australia|p|||s|L|em||y|
+16248|Roger Hall||japonica||1979|Australia|r|||f|s|el||y|105882954
+16268|Roma Risorta||japonica||1866|Italy|p|r|s|r|L|||y|
+16277|Romany||japonica||1936|Belgium|r|||d|M|m|||61201903,61201906
+16366|Rose des Sables||japonica||1993|France|l|||s|L|||y|
+16384|Rose Parade||williamsii||1969|USA|p|||f|M|em||y|
+16392|Rose Quartz||williamsii||1984|UK|l|||s|L|||y|
+16402|Rosea||japonica||1826|China|p|||p|M|||y|
+16436|Rosea Superba||japonica||1843|USA|d|||f||||y|
+16458|Rosendale's Beauty||japonica||1961|UK|w||||L|||y|
+16462|Rosette||sasanqua||1980|USA|p|||s||l||y|
+16528|Royal Velvet||japonica||1987|USA|d|||s||m||y|41944416,115314985
+16531|Royalty||japonica × reticulata||1970|USA|p|||s|V|em||y|
+16532|Royalty Variegated||japonica × reticulata||1981|USA|p|w|b|||||y|
+16541|Rubens||japonica||1845|Belgium|p|||f||||y|
+16544|Rubescens Major||japonica||1886|France|r|||f|L|||y|58017113
+16548|Rubina||japonica||1841|USA|r|||1|M|||y|
+16586|Ruby Wedding||williamsii||1992|New Zealand|r|||a|M|m||y|
+16592|Rudolph||japonica||1982|USA|d|||p|M|em||y|
+16654|Ryōmenbeni||sasanqua||1941|Japan|r|||s|M|||y|
+16660|Ryūge||japonica||1971|Japan|w|||s|L|||y|
+16690|Sacco|Saccoi|japonica||1839|Italy|l|p|b|f||||y|
+16693|Sacco Nova||japonica||1839|Italy|p|||f||||y|
+16881|San Dimas||japonica||1972|USA|d|||s|L|e||y|
+16947|Santa Maria del Fiore||japonica||1867|Italy|r|||f|L|||y|
+17036|Sasanqua Rubra||sasanqua||1874|Italy|p|||||||y|
+17050|Satan's Robe||reticulata hybrid||1968|USA|r|||d|L|m||y|
+17052|Satanella||japonica||1849|France|d|||p|L|m||y|
+17080|Saturnia||japonica||1942|UK|r||s|s|M|||y|
+17092|Sawada's Dream||japonica||1959|USA|w|||f|L|ml||y|
+17101|Sayonara||williamsii||1965|Australia|p|||s|M|m||y|73231382
+17132|Scented Sun||hybrid||1985|USA|w|p|s|s|V|m|y|y|
+17134|Scented Treasure||japonica||1950|USA|r|||p||m|y||196679687
+17136|Scentsation||japonica||1968|USA|p|||p|L|e|y|y|
+17137|Scentuous||hybrid||1981|New Zealand|w|||s|s|ml|y|y|91907677
+17161|Sea Foam||japonica||1962|USA|w|||f|L|||y|61201812,61201824
+17216|Seiryūji||japonica||1979|Japan|l|||1||||y|
+17233|Sekido-tarō'an||japonica||1975|Japan|p|||1|s||||3278853
+17355|Sesshū||japonica|雪舟|1986|Japan|w|||1|s|em|||131566928,131566916
+17363|Setsugekka||japonica|雪月花|1841|Japan|w|||1||||y|
+17397|Shanghai Lady||reticulata hybrid||1982|USA|l|||s|V|em||y|
+17441|Sheridan||japonica||1965|Australia|r|||1||m||y|
+17460|Shibori-egao||vernalis||1974|Japan|p|w|b|s||||y|
+17646|Shintsukasa-nishiki||Higo||1912|Japan|w|||1|L|l||y|
+17666|Shiragiku||japonica|白菊|1681|Japan|w|||d|L|ml||y|
+17690|Shiranui||Higo||1912|Japan|p|||1|M|||y|
+17694|Shirataka||japonica||1941|Japan|l|||d|L|||y|
+17712|Shirayuki||japonica||1972|Japan|w|||1|M|em||y|
+17727|Shiro Chan||japonica||1953|USA|w|||s||m||y|45182979,61201892,61201895
+17796|Shiro-osaraku||Higo|白長楽|1912|Japan|w|||1|M|||y|
+17825|Shiro-tsubaki||japonica||1934|Japan|w|||1|s|m||y|
+17826|Shiro-wabisuke||Wabisuke|白佗助|1844|Japan|w|||1|s|e|||3278828
+17852|Shishigashira||japonica||1841|Japan|l|||p|s|m||y|
+17853|Shishigashira (hiemalis)||hiemalis|獅子頭|1894|Japan|r|||s|||||1436486
+17950|Show Time||japonica||1978|USA|l|||s|V|em||y|
+17957|Shōwa-no-hikari||Higo|昭和の光|1960|Japan|l|p|s|1|M|||y|
+17961|Shōwa-no-sakae||hiemalis|昭和の栄|1937|USA|w|l|b|s|s||y|y|
+17951|Showa Supreme||hiemalis||1956|USA|p|||p||||y|
+17962|Shōwa-wabisuke||Wabisuke||1938|Japan|p|||1||m||y|
+17976|Shuchūka||japonica|酒中花|1841|Japan||||||||y|
+18057|Silver Anniversary||japonica||1960|New Zealand|w|||s|V|em|||160983240
+18064|Silver Dollar||sasanqua||1987|USA|w|||p|M|||y|
+18077|Silver Tower||japonica||1988|USA|w|||s|M|m|||160102982
+18078|Silver Triumph||japonica||1973|USA|w|||s|V|em||y|
+18079|Silver Waves||japonica||1970|USA|w|||s|V|m||y|45182908,61002437
+18195|Snow Chan||japonica||1957|USA|w|||a||||y|
+18202|Snow Flurry||oleifera hybrid||1987|USA|w|||a|s|e|||61104567,61104571
+18212|Snow White||japonica||1955|USA|w|||d|M|ml||y|
+18214|Snowball||japonica||1932|USA|w|||p||||y|6263464
+18219|Snowfall||sasanqua||1996|USA|w|||1|s|||y|
+18223|Snowman||japonica||1965|USA|w|||s||||y|
+18238|Softly||williamsii||1983|New Zealand|l|||f||ml|||67278761
+18281|Somersby||japonica||1944|Australia|r||e|r|M|m|||3504180,62065942
+18274|Something Beautiful||japonica||1983|USA|l|||f|m|||y|
+18291|Songhuapian||japonica||1985|China|l|||r|||||91909794
+18293|Songzi||japonica||1981|China|r|||r|||||100020515,100020512
+18349|Souvenir de Bahuaud-Litou||japonica||1910|France|p|||||||y|
+18356|Souvenir de Hubert Thoby||japonica||1993|USA|r|||f|L|||y|
+18380|Sparkling Burgundy||hiemalis||1957|USA|v|||p|M|e||y|
+18390|Speciosissima||japonica||1862|Australia|r|||p||em||y|
+18434|Spofforthiana|Spoffortiana Alba|japonica||1830|UK|w|p|s|d|V|||y|
+18445|Spring Awakening||hybrid||1990|USA|p||b|s|M||||61200249,61200255
+18449|Spring Daze||williamsii||1990|USA|l|p|e|f|s|ml|||91929916
+18452|Spring Festival||cuspidata hybrid||1976|New Zealand|p|||r|s|ml||y|104028237,91929905
+18455|Spring Fling||japonica||1991|USA|r|||f|M|||y|
+18456|Spring Formal||japonica||1986|USA|p|||f|M|||y|
+18461|Spring Mist||japonica × lutchuensis||1982|New Zealand|l|||s|m|em|y|y|
+18465|Spring Sonnet||japonica||1951|USA|l|p|e|s||||y|
+18488|St. Ewe||williamsii||1947|UK|p|||1|M|||y|181801033
+18484|Stacy Susan||japonica||1978|USA|l||s|f|m|ml||y|
+18502|Star Above Star||vernalis||1964|USA|w|||s||m||y|
+18531|Stella di Compito||japonica||1867|Italy|l|w|e|d|M|l||y|
+18580|Storyi||japonica||1848|UK|p|w|e|f||||y|
+18643|Sugar Babe||japonica||1959|USA|p||||m|m||y|
+18646|Sugar Dream||hybrid||1984|New Zealand|p|||a|M|e|y|y|
+18669|Sukiya||Wabisuke|数寄屋|1739|Japan|p|||1|s|e||y|
+18735|Sunset Glory||japonica||1951|New Zealand|p|||a|V|||y|
+18744|Super Star||williamsii||1984|New Zealand|w|||s|L|el||y|
+18763|Surpasse Nobilissima||japonica||1886|France|w|||p||e|||87099978
+18773|Surusumi||japonica|磨墨|1630|Japan|d|||1||||y|
+18776|Survivor (Parks)||sasanqua × oleifera||1988|USA|w|p|e|1|L|e|||99766713
+18786|Susan Shackelford||japonica||1967|USA|p|||r|L|ml||y|
+18824|Suzuka-no-seki||japonica||1859|Japan|r|w|b|s||ml||y|
+18832|Swan Lake (Monrovia)||japonica||1972|USA|w|||r|V|ml|||160102983
+18843|Sweet Dreams||japonica||1984|USA|l|||s|L|ml||y|
+18844|Sweet Emily Kate||japonica × lutchuensis||1987|Australia|l|||p|s|ml|y|y|
+18847|Sweet Jane||transnokoensis hybrid||1992|Australia|l|||p|s|m||y|
+18865|Sweetiana||japonica||1831|USA|w|l|s|d||||y|
+18897|Tafuku-benten||japonica|多福弁天|1859|Japan|r|w|e|1|s|ml|||25153328,25153329
+18910|Tahiti||japonica||1965|Australia|r|||1|M|e||y|
+23579|Tai-shuhai||sasanqua|大朱盃|1972|Japan|w|r|e|1|V|em||y|
+18983|Takasago||japonica|高砂|1699|Japan|d|||1|L|||y|
+19017|Tama Americana||japonica||1993|USA|r|w|e|s|M|||y|61189850,61189858
+19018|Tama Bambino||japonica||1993|USA|p|w|e|p|m|em||y|
+19019|Tama Beauty||japonica||1993|USA|p|w|e|p||em||y|
+19020|Tama Bell||japonica||1993|USA|w|||1||em||y|
+19021|Tama Electra||japonica||1993|USA|d|w|e|1|s|em||y|61002443,61002440
+19022|Tama Glitters||japonica||1993|USA|r|w|e|s|M|em||y|41946233,41944440
+19056|Tama-ikari||japonica||1971|Japan|p|||1|M||y|y|
+19078|Tama-no-ura||japonica|玉の浦|1975|Japan|r|w|e|1|M|l||y|41945469,41947200
+19024|Tama Vino||japonica||1993|USA|r|w|e|s|s|em||y|60986244,60986257
+19171|Tarōkaja||Wabisuke|太郎冠者|1739|Japan|p|||1|M|e|||91929924
+19199|Taylor's Perfection||williamsii||1975|New Zealand|l|||s||ml|||46848793
+19235|Tendresse||japonica||2003|France|p|||1||||y|
+19241|Tenjū||Higo||1971|USA|p|||1|L|ml||y|
+19265|Tenshi||japonica|天賜|1976|Japan|l|||1|M|||y|
+19313|Terziana|Tersiana|japonica||1839|Italy|r|w|s|r||||y|
+19337|The Czar||japonica||1913|Australia|r|||s|V|||y|19025268,4527425
+19376|Theresa Marchesa d'Ambra|Marchesa Teresa d'Ambra|japonica||1849|Italy|l|p|s|f||||y|
+23093|Tieguanyin||sinensis||1985|China|w|||1|M||y||91921151
+19424|Tiffany||japonica||1962|Japan|p|||r|L|ml||y|
+19441|Tinker Bell||japonica||1958|USA|r|p|s||M|||y|
+19451|Tiny Bell||japonica||1968|USA|p|||s|s|ml||y|
+19458|Tiny Princess||japonica × fraterna||1961|USA|w|||s||m||y|
+19559|Tokyo|Tokio|Higo||1922|Australia|r|||1|M|||y|
+19570|Tom Knudsen||reticulata hybrid||1967|USA|d|||r||em|||91929902
+19574|Tom Thumb||japonica||1964|USA|p|w|e|f|M|m||y|
+19588|Tomorrow||japonica||1954|USA|r|||s|V|em||y|86974881,86974882
+19591|Tomorrow Park Hill||japonica||1964|USA|l|||s|V|em||y|
+19599|Tomorrow's Dawn||japonica||1960|USA|l|w|e|s|V|em||y|
+19607|Tomorrow's Tropic Dawn||japonica||1968|USA|w|r|s|p||||y|
+19630|Tootsie||japonica||1968|USA|w|||f||ml||y|
+19666|Tōtenko||sasanqua||1937|USA|p|||1|L|||y|
+19712|Traversi||japonica||1835|Italy|v|r|s|f||||y|
+19739|Tricolor|Tricolor de Siebold|japonica||1835|USA|w|l|s|s|M|||y|19025275,25799311
+19741|Tricolor Imbricata Plena||japonica||1859|Italy|p|w|s|f|||||20826643
+19745|Tricolor Nova||japonica||1846|Belgium|w|l|s|f||||y|
+19753|Tricolor White|Leucantha|japonica||1936|USA|w|||s|L|||y|60996805,60996809
+19779|Triphosa||japonica||1838|USA|w|||s||m||y|2247890
+19787|Triumphans||japonica||1833|Belgium|p|r|s|p|V|||y|
+19931|Tulip Time||williamsii||1981|USA|l|||1|M|m||y|
+19944|Twilight||japonica||1965|USA|l|||f|L|||y|45177113
+20133|Utsukushi-asahi||williamsii||1979|USA|p|||s|M|m||y|
+20155|Valentine Day||reticulata × japonica||1967|USA|p|||f|M|m||y|41945504,91929888
+20175|Valtevareda||japonica||1852|Italy|p|||d|M|l||y|
+20196|Variegata||japonica||1797|China|p|r|s|s|m|e|||19025406,19025405
+20223|Vega||japonica||1993|France|p|||p|||y|y|
+20253|Vergine di Collebeato||japonica||1846|Italy|w|||f||l|||156807610
+20269|Versicolor||japonica||1826|UK|r|||d|L|||y|
+20342|Ville de Nantes||japonica||1897|USA|d|w|s|s|L||||46849032
+20355|Violacea Superba||japonica||1835|Germany|v|||f|L|||y|
+20388|Virginia Franco||japonica||1858|Italy|l|w|s|f|s|||y|
+20389|Virginia Franco Rosea||japonica||1947|Italy|p|l|e|f|M|||y|
+20402|Virginia Robinson||japonica||1956|USA|l|||s|L|ml||y|
+20442|Vittorio Emanuele II||japonica||1861|USA|p|w|s|f|L|||y|
+20489|Wakamurasaki||japonica||1979|Japan|v|w|b|1|s|||y|
+20575|Wark's White Single||japonica||1948|Australia|w|||1|M||||10860160
+20639|Weroona||sasanqua||1963|Australia|w|p|e|1|L|||y|89545972
+20664|White by the Gate||japonica||1956|USA|w|||f|M|m|||55921556
+20669|White Cleopatra||sasanqua||1979|USA|w|||s|M|||y|
+20727|White Swan||japonica||1930|UK|w|||1|M|||y|
+20748|Wilamina||japonica||1951|USA|l|p|e|f|M|||y|
+20759|Wildfire||japonica||1963|USA|r|||s|L|em||y|
+20790|William Honey||japonica||1955|Australia|w|r|s|s||e||y|
+20874|Winter's Charm||sasanqua × oleifera||1988|USA|p|||p|M|e||y|
+20886|Winter's Joy||oleifera hybrid||1997|USA|p|||s|M|e||y|
+20894|Winter's Star||hybrid||1988|USA|p|||1|M|e||y|61187838,61187841
+20925|Wonderland||japonica||1958|USA|p|||d|V|ml||y|
+20945|Woodville Red||japonica||1944|USA|r|||p|V|||y|
+20980|Wynne Rayner||williamsii||1966|New Zealand|p|||s|V|||y|
+21070|Xueling Baozhu||japonica||1989|China|w|||s|||||58566329
+21085|Yae-arare||sasanqua||1950|USA|w|p|e|s|L|||y|
+21199|Yamato-nishiki||sasanqua|日本錦|1789|Japan|r|p|s|1|L|m||y|
+21283|Yinfen Mudan||japonica||1990|China|p|||r|L|ml||y|
+21365|Yosemite||japonica||1950|USA|r|||s|M|||y|
+21441|Yukigeshiki||rusticana||1967|Japan|w|||s|M|||y|
+21490|Yuletide||vernalis||1963|USA|r|||1|M|e||y|53810564,895961,25235689
+21496|Yume||yuhsienensis hybrid|夢|1991|Japan|v|||1||||y|
+21612|Zaotaohong||reticulata||1930|China|r|||p|m|e|||91923376
+21634|Zhangjia Cha|Chang's Temple|reticulata||1950|China|l|||s|V|ml||y|
+21711|Zoraide Vanzi||japonica||1866|Italy|l|w|s|d|M|||y|
 """)
 
 

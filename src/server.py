@@ -29,10 +29,12 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 from base64 import b64decode
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -55,6 +57,11 @@ COMMONS_URL = "https://commons.wikimedia.org/w/api.php"
 WIKIPEDIA_URL = "https://%s.wikipedia.org/api/rest_v1/page/summary/"
 ARTICLE_URL = "https://%s.wikipedia.org/w/api.php"
 GBIF_URL = "https://api.gbif.org/v1/species/"
+# The Dataset of Camellia Cultivar Names in the World, Wang et al. 2020, doi.org/10.5281/zenodo.4305197
+REGISTER_URL = os.environ.get("TREE_ID_REGISTER_URL") or (
+    "https://zenodo.org/api/records/4305197/files/%s%%20(tsv%%20for%%20bak)-"
+    "The_Dataset_of_Camellia_Cultivar_Names_in_the_World.tsv/content")
+REGISTER_MD5 = {"Cultivars": "8ecc906de69edf30bb78e5ef2f66b44b", "Synonyms": "470227f162814571f3274934242b9388"}
 AGENT = "TreeID/1.0 (https://github.com/ThePotatoSensei/tree-id; a family's tree identifier)"
 
 UPDATE_URL = os.environ.get("TREE_ID_UPDATE_URL") or (
@@ -523,7 +530,8 @@ def merge_names(*lists):
 # first picture of every part slowly, keeps it in a temporary folder and serves it itself.
 # Phones ask Wikimedia for the others. On a mobile network many people share one address,
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
-album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
+album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": "",
+         "camellias": None}
 PHOTO_FOLDER = WORK / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
@@ -597,6 +605,7 @@ def guide_photos():
     """What Commons says about the pictures of the guide. It's asked once a week, and the
     answers are kept in the temporary folder, so a restart doesn't ask it all again."""
     wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
+    wanted |= {number for entry in CAMELLIAS for number in entry["files"]}
     notes, week = PHOTO_FOLDER / "about.json", 7 * 86400
     if not album["asked"]:
         try:
@@ -613,7 +622,7 @@ def guide_photos():
         with ThreadPoolExecutor(3) as pool:
             for found in pool.map(numbered_photos, [numbers[i:i + 50] for i in range(0, len(numbers), 50)]):
                 album["photos"].update(found)
-        album["asked"], album["mark"] = time.time(), ""
+        album["asked"], album["mark"], album["camellias"] = time.time(), "", None
         album["full"] = len(wanted - album["photos"].keys()) <= len(wanted) * 0.03
         print("Pictures for the guide: %d of %d" % (len(album["photos"]), len(wanted)))
         try:
@@ -642,6 +651,127 @@ def guide_answer():
             plain = json.dumps(guide, ensure_ascii=False, separators=(",", ":")).encode()
             album["guide"], album["mark"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
         return album["guide"], album["mark"]
+
+
+# --- Camellias -------------------------------------------------------------------
+# About a thousand varieties come with the app: those with a free picture, and those in
+# the Camellia Park of Locarno. All the others are looked up in the international register.
+
+def read_camellias(text):
+    fields = ("id", "name", "also", "from", "ja", "year", "land", "color", "second", "pattern", "form", "size",
+              "season", "scent", "park", "files")
+    camellias = []
+    for line in text.splitlines():
+        if line and line[0] != "#":
+            entry = dict(zip(fields, line.split("|"), strict=True))
+            entry["files"] = entry["files"].split(",") if entry["files"] else []
+            camellias.append(entry)
+    return camellias
+
+
+def camellia_answer():
+    """The varieties that come with the app, compressed, and a mark that changes with them."""
+    with album["lock"]:
+        photos = guide_photos()
+        if not album["camellias"]:
+            rows = [{**{k: v for k, v in entry.items() if v and k != "files"},
+                     "photos": [photos[n] for n in entry["files"] if n in photos]} for entry in CAMELLIAS]
+            plain = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+            album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
+        return album["camellias"]
+
+
+def simple(name):
+    """Without accents, capitals, spaces and punctuation, so that a name is found however it's typed."""
+    plain = unicodedata.normalize("NFD", name.casefold())
+    return "".join(c for c in plain if c.isalnum())
+
+
+class Register:
+    """The international register: about 23,900 varieties with what was published about each,
+    and 21,000 other names. It's fetched once and kept in the temporary folder."""
+    FIELDS = ("id", "name", "from", "ja", "text", "year", "land", "gone")
+    COLUMNS = ("CultivarId", "CultivarEpithet", "SpeciesOrCombination", "JapaneseName", "DescriptionEn",
+               "YearPublished", "Country", "IsExtinct")
+
+    def __init__(self):
+        self.rows, self.names, self.places = [], [], {}
+
+    @staticmethod
+    def table(text, columns):
+        lines = [line.split("\t") for line in text.lstrip("\ufeff").replace("\r\n", "\n").split("\n")]
+        places = [lines[0].index(name) for name in columns]
+        return [[" ".join(line[place].split()) for place in places] for line in lines[1:] if len(line) == len(lines[0])]
+
+    def read(self, cultivars, synonyms):
+        """Fills the register. Every name leads to the place of its variety."""
+        rows = self.table(cultivars, self.COLUMNS)
+        named = {row[1]: place for place, row in enumerate(rows)}
+        names = [(simple(row[1]), place, "") for place, row in enumerate(rows)]
+        for other, name in self.table(synonyms, ("Synonym", "CultivarEpithet")):
+            if name in named and simple(other) != simple(name):
+                names.append((simple(other), named[name], other))
+        self.places = {row[0]: place for place, row in enumerate(rows)}
+        self.names, self.rows = names, rows
+
+    def load(self):
+        """Runs in the background after every start."""
+        kept = WORK / "tree-id-camellias.gz"
+        for wait in (0, 60, 600, 3600, 6 * 3600):
+            time.sleep(wait)
+            try:
+                self.read(*json.loads(gzip.decompress(kept.read_bytes())))
+                break
+            except (OSError, EOFError, ValueError, zlib.error):
+                pass
+            try:
+                texts = []
+                for part, md5 in REGISTER_MD5.items():
+                    request = urllib.request.Request(REGISTER_URL % part, headers={"User-Agent": AGENT})
+                    with urllib.request.urlopen(request, timeout=60, context=TLS) as reply:
+                        data = reply.read(30_000_000)
+                    if hashlib.md5(data).hexdigest() != md5:
+                        raise ValueError("%s isn't the expected file" % part)
+                    texts.append(data.decode("utf-8-sig"))
+                self.read(*texts)
+            except (OSError, ValueError) as err:
+                print("Can't get the register of camellias: %s" % err)
+                continue
+            self.keep(kept, texts)
+            break
+        if self.rows:
+            print("The register of camellias is ready: %d varieties." % len(self.rows))
+
+    def keep(self, path, texts):
+        """Only the columns that are used, so that it stays small."""
+        table = lambda text, columns: "\n".join("\t".join(row) for row in [columns, *self.table(text, columns)])
+        packed = gzip.compress(json.dumps([table(texts[0], self.COLUMNS), table(texts[1], ("Synonym", "CultivarEpithet"))],
+                                          ensure_ascii=False).encode(), 6)
+        try:
+            if shutil.disk_usage(WORK).free > KEEP_FREE / 2 + len(packed):     # the pictures leave room
+                half = path.with_suffix(".new")
+                half.write_bytes(packed)
+                half.replace(path)
+        except OSError:
+            pass
+
+    def entry(self, place, also=""):
+        return {**{k: v for k, v in zip(self.FIELDS, self.rows[place]) if v}, **({"also": also} if also else {})}
+
+    def find(self, words, limit=40):
+        """The closest names first: the same one, then those that start like it."""
+        words, found = simple(words), {}
+        if len(words) >= 2:
+            for name, place, also in self.names:
+                if words in name:
+                    rank = (name != words, not name.startswith(words), bool(also), name)
+                    if place not in found or rank < found[place][0]:
+                        found[place] = rank, also
+        best = sorted(found, key=lambda place: found[place][0])
+        return {"all": len(self.rows), "found": len(best), "rows": [self.entry(place, found[place][1]) for place in best[:limit]]}
+
+
+register = Register()
 
 
 # --- Pictures and text about a species ----------------------------------------
@@ -693,7 +823,7 @@ def read_photo(page):
             "large": medium.replace("/960px-", "/1280px-") if info["width"] > 1280 else medium,
             "credit": "%s / Wikimedia Commons, %s" % (author, plain("LicenseShortName") or "see page"),
             "page": info["descriptionurl"]}
-    if len(album["seen"]) > 5000:
+    if len(album["seen"]) > 9000:
         album["seen"].clear()
     album["seen"][photo["id"]] = photo
     return photo
@@ -1029,6 +1159,17 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, value):
         self.send(status, json.dumps(value).encode(), "application/json")
 
+    def send_kept(self, content, mark):
+        """Something big that the browser keeps and only checks again."""
+        if self.headers.get("If-None-Match") == mark:
+            self.send_response(304)
+            self.send_header("ETag", mark)
+            self.end_headers()
+        else:
+            packed = "gzip" in self.headers.get("Accept-Encoding", "")
+            self.send(200, content if packed else gzip.decompress(content), "application/json", keep="private, no-cache",
+                      extra={"ETag": mark, **({"Content-Encoding": "gzip"} if packed else {})})
+
     def device(self):
         return lock.device(self.headers.get("Cookie"))
 
@@ -1058,15 +1199,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send(503, b"Try again", "text/plain")
         elif path == "/guide":
-            content, mark = guide_answer()
-            if self.headers.get("If-None-Match") == mark:
-                self.send_response(304)
-                self.send_header("ETag", mark)
-                self.end_headers()
+            self.send_kept(*guide_answer())
+        elif path == "/camellias":
+            self.send_kept(*camellia_answer())
+        elif path == "/register":
+            query = urllib.parse.parse_qs(query)
+            if "id" in query:
+                place = register.places.get(query["id"][0])
+                self.send_json(200, {"ready": bool(register.rows), **({} if place is None else register.entry(place))})
             else:
-                packed = "gzip" in self.headers.get("Accept-Encoding", "")
-                self.send(200, content if packed else gzip.decompress(content), "application/json", keep="private, no-cache",
-                          extra={"ETag": mark, **({"Content-Encoding": "gzip"} if packed else {})})
+                self.send_json(200, register.find(query.get("q", [""])[0][:60]))
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -1197,6 +1339,11 @@ def self_check():
     assert 0.55 < combine(rows, other)[2]["quercus robur"] < 0.7
     assert len(GUIDE) > 600 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
+    assert len(CAMELLIAS) > 800 and len({entry["id"] for entry in CAMELLIAS}) == len(CAMELLIAS)
+    book = Register()
+    book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno",
+              "Synonym\tCultivarEpithet\nLe\u00f3n's\tT\u014djitsu-no-yuki")
+    assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"]
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     door, count = Lock("a code", "a key"), Tally()
     device = door.device(door.new_cookie().split(";")[0])
@@ -1333,6 +1480,7 @@ def serve():
     if not str(settings["plantnet_key"]).strip():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
     threading.Thread(target=gather_photos, daemon=True).start()
+    threading.Thread(target=register.load, daemon=True).start()
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
 
@@ -1355,6 +1503,7 @@ def main():
         print("Package truststore is missing, so Pl@ntNet may fail. To install it, run:")
         print('  "%s" -m pip install truststore' % sys.executable)
     threading.Thread(target=gather_photos, daemon=True).start()
+    threading.Thread(target=register.load, daemon=True).start()
     print("\nTree ID is running. Ctrl+C stops it.")
     print("  On this PC:            http://localhost:%d" % port)
     if phone:

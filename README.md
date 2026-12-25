@@ -5,7 +5,8 @@ A small web app that identifies a tree from photos. It asks two services,
 their answers. The best match comes first, with its confidence, pictures, height and
 how to recognise it. Swipe for up to four other candidates, or compare any two trees side by side.
 Every tree is saved in a library on the device. There's a guide to 650 trees and large
-shrubs, from Swiss woods to the tropics, and a quiz to learn them.
+shrubs, from Swiss woods to the tropics, and a quiz to learn them. A section on camellias shows 830 varieties by colour and flower form,
+and finds the other 23,000 of the international register by name.
 In English and Italian.
 
 It works best with a close-up of one leaf.
@@ -51,6 +52,8 @@ Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.
 | `src/texts.js` | Its texts in both languages |
 | `src/trees.txt` | The field guide: height, origin, leaves, trunk and fruits of 650 trees |
 | `src/pictures.txt` | The pictures of the guide, chosen by hand from Wikimedia Commons |
+| `src/camellias.txt` | The camellias that come with the app, with their pictures |
+| `src/camellia.js` | The camellia pages, and what they read out of the register's descriptions |
 | `src/login.html` | The access code page |
 
 The limits that decide when a result counts as certain are at the top of `src/server.py`.
@@ -67,6 +70,10 @@ on mobile networks. The library and the quiz progress stay on each device.
   Pl@ntNet recognition API, regularly updated and accessible through
   https://my.plantnet.org/
 - FlorID by WSL and InfoFlora
+- Camellias: Wang Y. et al. 2020, [The Dataset of Camellia Cultivar Names in the World](https://doi.org/10.5281/zenodo.4305197),
+  CC BY 4.0, from the [International Camellia Register](https://camellia.iflora.cn/). The server downloads it once.
+  Colour, form and size are read out of its descriptions by the app. Which varieties grow in Locarno comes
+  from the leaflet of its Camellia Park
 - Pictures from Pl@ntNet and Wikimedia Commons, descriptions from Wikipedia, names
   from GBIF
 
