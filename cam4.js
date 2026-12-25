@@ -1,0 +1,30 @@
+// Facts from the English descriptions, as codes. Nothing of the wording is kept.
+const COL = [['black', 'dark'], ['dark red', 'dark'], ['deep red', 'dark'], ['blood red', 'dark'], ['blackish red', 'dark'], ['maroon', 'dark'], ['very dark red', 'dark'], ['dark crimson', 'dark'],
+  ['rose red', 'red'], ['rosy red', 'red'], ['pinkish red', 'red'], ['pink red', 'red'], ['purplish red', 'purple'], ['purple red', 'purple'], ['reddish purple', 'purple'], ['rose pink', 'pink'], ['rosy pink', 'pink'], ['reddish pink', 'pink'], ['lavender pink', 'pink'],
+  ['purplish pink', 'purple'], ['orchid pink', 'pink'], ['orchid', 'purple'], ['salmon', 'pink'], ['coral', 'pink'], ['peach', 'pink'], ['apricot', 'pink'], ['flesh', 'pale'], ['blush pink', 'pale'], ['blush', 'pale'], ['pale pink', 'pale'], ['light pink', 'pale'], ['soft pink', 'pale'], ['shell pink', 'pale'], ['delicate pink', 'pale'], ['pinkish white', 'pale'], ['white tinged pink', 'pale'],
+  ['creamy white', 'white'], ['cream white', 'white'], ['pure white', 'white'], ['ivory', 'white'], ['yellowish white', 'yellow'], ['yellow', 'yellow'], ['primrose', 'yellow'], ['cream', 'white'], ['white', 'white'],
+  ['scarlet', 'red'], ['crimson', 'red'], ['carmine', 'red'], ['cherry', 'red'], ['cerise', 'red'], ['vermilion', 'red'], ['turkey red', 'red'], ['orange red', 'red'], ['red', 'red'], ['magenta', 'purple'], ['lavender', 'purple'], ['violet', 'purple'], ['mauve', 'purple'], ['lilac', 'purple'], ['purple', 'purple'], ['pink', 'pink'], ['rose', 'pink'], ['rosy', 'pink']];
+const COLRE = new RegExp('\\b(' + COL.map(c => c[0].replace(/ /g, '[\\s-]+')).join('|') + ')\\b', 'gi'), COLOF = new Map(COL);
+function facts(r) {
+  let t = ' ' + r.en.replace(/[‘’´`]/g, "'").replace(/\s+/g, ' ');
+  const sport = t.match(/(?:\bsport|\bmutation|\bmutant)\s+(?:of|from)\s+(?:the\s+)?(?:C\.\s?\w+\s+)?(?:cultivar\s+)?'([^']+(?:'s [^']+)?)'/i);
+  t = t.replace(/^[^:]{0,220}?(?:p\.\s?\d+|\d{4}|pl\.\s?\d+)[^:]{0,80}:\s/i, ' ');          // the source at the start
+  t = t.replace(/'[A-Z][^']*(?:'s [^']*)?'/g, ' X ').replace(/colou?r (?:plate|photo)[^.]*\.?/gi, ' ').replace(/R\.?H\.?S\.?[^.;,)]*[\d.]+[A-D]?/g, ' ').replace(/rose[\s-]+form|rose[\s-]+double|rose[\s-]+shaped/gi, 'ROSEFORM').replace(/form(?:al)?[\s-]+double/gi, 'FORMAL');
+  const parts = t.split(/(?<=[.;])\s+/).filter(s => !/\b(stock|graft|parent|seedling of|cross of|pollen)\b/i.test(s) || /flower|petal/i.test(s));
+  const body = parts.map(s => s.replace(/(?:\b[\w-]+[\s,]+){0,3}\b(?:stamens?|filaments?|anthers?|leaves|leaf|foliage|growth|buds?|style|pistil|stem|petaloids?|calyx|sepals?|veins?|veining|bark|bush|berr\w+)\b(?:\s+(?:is|are|with|of|have|has|and)\s+(?:[\w-]+[\s,]*){0,4})?/gi, ' # ')).join(' ');
+  const cols = []; for (const m of body.matchAll(COLRE)) { const c = COLOF.get(m[1].toLowerCase().replace(/[\s-]+/g, ' ')); if (cols[cols.length - 1] !== c) cols.push(c); if (cols.length > 3) break; }
+  const pat = /\b(strip|streak|fleck|speckl|dash|lined|pencil)/i.test(body) ? 's' : /\b(border|margin|edge|picotee|rim|fring)\w*\s+(?:\w+\s+){0,2}(?:in |of |with )?(?:white|pink|red|rose|deep|pale|dark|crimson)|(?:white|pink|red|rose)\s+(?:border|margin|edge|picotee|rim)/i.test(body) ? 'e' : /\b(blotch|splash|marbl|spott|moir|variegat|mottl|patch)/i.test(body) ? 'b' : '';
+  const F = [['FORMAL|imbricat', 'f'], ['ROSEFORM', 'r'], ['semi[\\s-]*double', 's'], ['p(?:a)?eony|paeony|paeoni\\w*|informal double|elegans form', 'p'], ['anemone\\w*|anemoni\\w*', 'a'], ['single', '1'], ['tubular|trumpet|wabisuke', '1'], ['double', 'd']];
+  let form = '', at = 1e9; for (const [re, c] of F) { const m = body.match(new RegExp('\\b(?:' + re + ')', 'i')); if (m && m.index < at) { at = m.index; form = c; } }
+  let size = ''; const cm = t.match(/(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|–|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?(?:diameter|across|dia\b|diam|wide|in width|x\s*\d+(?:[.,]\d+)?\s*cm\.?\s*(?:deep|in depth|high))/i);
+  if (cm && !/leaf|leaves/i.test(t.slice(Math.max(0, cm.index - 45), cm.index))) { const v = x => parseFloat(x.replace(',', '.')), d = cm[2] ? (v(cm[1]) + v(cm[2])) / 2 : v(cm[1]); size = d < 6 ? 'm' : d < 7.5 ? 's' : d < 10 ? 'M' : d < 12.5 ? 'L' : d < 25 ? 'V' : ''; }
+  if (!size) { const m = body.match(/\b(very large|large|medium|small|miniature)\b(?:\s*(?:to|-)\s*(?:very )?\w+)?[\s,-]*(?:sized?|flower\w*|bloom\w*|FORMAL|ROSEFORM|semi|single|double|peony|anemone|(?:\w+[\s,]+){0,3}(?:pink|red|white|rose|crimson|scarlet|flower|bloom)\w*)/i); if (m) size = { 'very large': 'V', large: 'L', medium: 'M', small: 's', miniature: 'm' }[m[1].toLowerCase()]; }
+  const se = body.match(/\b(very early|early|mid[\s-]*season|late|very late)\b(?:\s*(?:to|-|and)\s*(?:the\s+)?(very late|late|mid[\s-]*season|early))?/i), S = x => !x ? '' : /early/i.test(x) ? 'e' : /late/i.test(x) ? 'l' : 'm';
+  const scent = /\b(fragran|scent|perfum)/i.test(body) && !/(?:no|not|without|lacks?|slight\w*|faint\w*)\s+(?:\w+\s+)?(?:fragran|scent|perfum)|unscented/i.test(body) ? 'y' : '';
+  return { col: cols[0] || '', two: cols[1] || '', pat, form, size, season: se ? [...new Set(S(se[1]) + S(se[2]))].join('') : '', scent, sport: sport ? sport[1] : '' };
+}
+function tryout(n, seed = 7) {
+  const keys = [...new Set([...R.hits.keys(), ...R.park])], pick = []; let x = seed; while (pick.length < n) { x = (x * 48271) % 2147483647; pick.push(keys[x % keys.length]); }
+  return pick.map(i => { const r = R.reg[i], f = facts(r); return r.name + ' | ' + r.from + ' | ' + r.year + ' ' + r.land + ' => ' + [f.col, f.two, f.pat, f.form, f.size, f.season, f.scent, f.sport].join(',') + ' <= ' + r.en.slice(0, 420); }).join('\n');
+}
+function coverage() { const o = { n: 0 }; for (const i of new Set([...R.hits.keys(), ...R.park])) { o.n++; const f = facts(R.reg[i]); for (const k in f) if (f[k]) o[k] = (o[k] || 0) + 1; for (const k of ['ja', 'meaning', 'year', 'land']) if (R.reg[i][k]) o[k] = (o[k] || 0) + 1; if (R.reg[i].gone !== 'no') o.gone = (o.gone || 0) + 1; } return JSON.stringify(o); }
