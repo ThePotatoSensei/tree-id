@@ -822,9 +822,10 @@ class Flowers:
         """What the page needs to show them."""
         found = []
         for number, address, by in self.known.get(variety, (0, []))[1]:
+            scan = {"scan": 1} if self.SCAN.search(by) else {}
             by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
             large = self.large.get(number)
-            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number,
+            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
                           **({"medium": large, "large": large} if large else {})})
         return found
 
@@ -1923,8 +1924,9 @@ body.playing .tabs { display:none; }
 .asked { margin:14px 0 10px; font:700 23px/1.2 var(--serif); }
 .options { display:grid; gap:8px; }
 .options button { justify-content:space-between; min-height:52px; padding:8px 16px; border:1.5px solid var(--line); background:var(--card); color:var(--ink); text-align:left; }
-.options button span { overflow-wrap:anywhere; } .options em { display:block; font:italic 15px/1.3 var(--serif); color:var(--soft); }
-.options.pics { grid-template-columns:1fr 1fr; } .options.pics button { position:relative; padding:0; aspect-ratio:1; border-width:3px; border-radius:18px; overflow:hidden; }
+.options button span { overflow-wrap:anywhere; } .options button > img { flex:none; width:42px; height:42px; margin:-2px 0; } .options em { display:block; font:italic 15px/1.3 var(--serif); color:var(--soft); }
+.options .form { justify-content:flex-start; padding-left:10px; } .options .form span:last-child:not(:nth-child(2)) { margin-left:auto; }
+.about { margin-top:10px; } .options.pics { grid-template-columns:1fr 1fr; } .options.pics button { position:relative; padding:0; aspect-ratio:1; border-width:3px; border-radius:18px; overflow:hidden; }
 .options.pics img { width:100%; height:100%; object-fit:cover; display:block; }
 .options.pics .tag { left:6px; right:6px; bottom:6px; text-align:center; line-height:1.25; padding:4px 6px; }
 .options button:disabled { opacity:1; } .options button.dim { opacity:.5; }
@@ -1966,6 +1968,27 @@ body.playing .tabs { display:none; }
 .single .tree { width:100%; } .single .body > .soft { margin-top:16px; font-size:15px; } .camform img { width:104px; height:104px; } #camgrid section { margin-top:28px; } #camgrid section h2 { font:700 24px/1.2 var(--serif); }
 .camcard { display:grid; grid-template-columns:auto 1fr auto; gap:14px; align-items:center; justify-content:stretch; width:100%; margin-top:14px; padding:8px 16px 8px 8px; border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); text-align:left; font-weight:400; }
 .camcard img { width:64px; height:64px; } .camcard b { display:block; font:700 20px/1.2 var(--serif); } .camcard span { display:block; font-size:15px; line-height:1.35; color:var(--soft); }
+/* ---- Favourites and playlists ---- */
+.tools { display:flex; align-items:center; gap:4px; } .icon { width:48px; min-height:48px; padding:0; border:0; } .icon svg { width:27px; height:27px; }
+.icon:first-child[aria-pressed=true] path { fill:currentColor; } .icon:nth-child(2)[aria-pressed=true] { background:var(--empty); }
+#shelf { margin:14px 0 26px; } #shelf h2,#finds h2 { font:700 24px/1.2 var(--serif); } #shelf .find { width:138px; } #shelf .find .d { display:block; padding:0 10px 10px; } #shelf .find .n { padding-bottom:3px; } #shelf .new .n { padding-bottom:10px; }
+.cover { width:100%; aspect-ratio:1; overflow:hidden; background:var(--empty); } .cover.four { display:grid; grid-template-columns:1fr 1fr; gap:2px; } .cover.four img { min-height:0; }
+.cover.blank { display:grid; place-items:center; color:var(--soft); font-size:44px; font-weight:300; } .cover svg { width:44px; height:44px; }
+.new { border-style:dashed; } .new .cover { background:none; color:var(--main); } .new .n { color:var(--main); }
+.rename { width:100%; min-height:50px; margin:10px 0 6px; } .rename,.typing input { padding:8px 14px; font:inherit; font-size:18px; color:inherit; background:var(--card); border:1.5px solid var(--line); border-radius:12px; }
+#view-playlist h1 { overflow-wrap:anywhere; } #view-playlist > .soft { margin-top:4px; }
+.find .off { background:var(--bad); color:var(--card); font-size:22px; }
+.find[aria-pressed=true] { border-color:var(--main); box-shadow:0 0 0 1.5px var(--main); }
+#gather { position:fixed; z-index:4; left:0; right:0; bottom:calc(62px + env(safe-area-inset-bottom)); display:flex; align-items:center; justify-content:space-between; gap:12px; max-width:640px; margin:0 auto; padding:10px 10px 10px 18px; border-radius:18px 18px 0 0; background:var(--card); box-shadow:0 -4px 22px rgba(0,0,0,.2); font-weight:600; }
+#gather span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #gather small { display:block; font-size:14px; font-weight:400; color:var(--soft); } #gather button { flex:none; min-width:96px; }
+body.gathering main { padding-bottom:calc(180px + env(safe-area-inset-bottom)); }
+#sheet { width:100%; max-width:560px; height:fit-content; max-height:88dvh; margin:auto auto 0; overflow-y:auto; border-radius:22px 22px 0 0; background:var(--card); color:var(--ink); } #sheet[open] { display:block; } #sheet::backdrop { background:rgba(6,12,9,.55); }
+#sheet > div { padding:20px 16px calc(12px + env(safe-area-inset-bottom)); } #sheet h2 { font:700 25px/1.2 var(--serif); } #sheet h3 { margin:20px 0 8px; } #sheet form { margin-top:10px; }
+#sheet button { border:1.5px solid var(--main); color:var(--main); } #sheet .solid { color:var(--onmain); } #sheet .quiet { border:0; }
+.picks { display:grid; gap:8px; margin-top:12px; } #sheet .picks button { justify-content:space-between; min-height:54px; padding:7px 16px; border-color:var(--line); color:var(--ink); text-align:left; }
+.picks small { display:block; font-size:14px; font-weight:400; color:var(--soft); } .picks span { min-width:0; overflow-wrap:anywhere; } .picks i { flex:none; display:grid; place-items:center; width:30px; height:30px; border:1.5px solid var(--line); border-radius:50%; font-style:normal; font-weight:700; }
+#sheet .picks button[aria-pressed=true] { border-color:var(--main); } .picks [aria-pressed=true] i { border-color:var(--main); background:var(--main); color:var(--onmain); }
+@media (min-width:900px) { #sheet { margin:auto; border-radius:22px; } #shelf .find { width:170px; } }
 .switch { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:50px; margin-top:18px; cursor:pointer; }
 .switch b { display:block; font-weight:600; line-height:1.3; }
 .switch input { appearance:none; -webkit-appearance:none; flex:none; width:52px; height:32px; margin:0; border-radius:16px; background:#8b998f; position:relative; cursor:pointer; }
@@ -2032,8 +2055,10 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
 
 <main id="view-library" class="broadview" hidden>
   <h1 data-t="library" tabindex="-1"></h1>
+  <section id="shelf"></section>
   <div id="finds"></div>
 </main>
+<main id="view-playlist" class="broadview" hidden></main>
 
 <main id="view-guide" class="broadview" hidden>
   <div class="top" id="pickback" hidden></div>
@@ -2103,6 +2128,8 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
 
 <div id="scan" hidden><div class="stage"><img id="scanimg" alt=""><i></i></div><div class="words" role="status"><strong id="scan1"></strong><span id="scan2"></span><button id="stop" data-t="cancel"></button></div></div>
 <div id="toast" role="alert" hidden></div>
+<div id="gather" role="status" hidden></div>
+<dialog id="sheet"></dialog>
 
 <dialog id="viewer">
   <div class="barline"><span id="vtitle"></span><button id="vclose" data-t="close"></button></div>
@@ -2167,6 +2194,12 @@ en: {
   camcount: n => n + (n === 1 ? " variety" : " varieties"), camshowall: "Remove the filters", camregister: "In the world register", camregister2: n => "Other matches among all " + n + " varieties. Open one to look for its photos.", cammany: n => "Showing the closest of " + n + ". Type more letters.", camwait: "The world register is still loading on the server. Try again in a few minutes.",
   camdrawn: "Drawing, no photo found", camseek: "Looking for a photo…", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
   camlands: {},
+  playlists: "Playlists", favourites: "Favourites", newlist: "New playlist", listname: "Name of the playlist", create: "Create", done: "Done", edit: "Edit", addtolist: "Add to a playlist", isfav: "Added to your favourites.", nofav: "Removed from your favourites.",
+  items: n => n === 0 ? "Empty" : n + (n === 1 ? " item" : " items"), trees: n => n + (n === 1 ? " tree" : " trees"), camellias: n => n + (n === 1 ? " camellia" : " camellias"), sometrees: "Trees", yourtrees: "Your photos",
+  listempty: "Still empty. Add trees and camellias here, or with the buttons at the top of each page.", tapremove: "Tap what you want to take out.", takeout: n => "Take out " + n, dellist: "Delete this playlist", dellistsure: n => "Delete the playlist “" + n + "”? Your trees and photos stay in the library.",
+  gather2: "Tap everything you want in the playlist. Tap again to take it out.", quizlist: "Quiz on this playlist", tolist: "Back to the playlist", nolists: "This browser doesn't allow saving here, so the playlists will be lost when you close it.",
+  about1: "What is the quiz about?", quizcam: "Look at a flower and guess the variety, or its form.", knowncam: (n, all) => "You know " + n + " of " + all + " camellias.", whichcam: "Which camellias?", famous: "60 well-known ones", toform: "Picture, choose the flower form",
+  askname: "Which camellia is this?", askcam: n => "Which one is ‘" + n + "’?", askform: "Which form does this flower have?", formfrom: n => "This is ‘" + n + "’.", flower: "Flower",
   quiz: "Quiz", start: "Start", quiz1: "Look at a picture and guess the tree.", known: (n, all) => "You know " + n + " of " + all + " trees.", streak: n => "Best streak: " + n + ".",
   showme: "What do you want to see?", which: "Which trees?", kind: "How do you answer?", level: "How similar are the choices?", choices: "How many choices?", length: "How many questions?", naming: "Which names?", time: "Time for each question",
   common: "The 60 most common", mine: "Those I found", missed: "My mistakes", toname: "Picture, choose the name", topicture: "Name, choose the picture", totype: "Picture, type the name", mixed: "Mixed",
@@ -2240,6 +2273,12 @@ it: {
   camcount: n => n + " varietà", camshowall: "Togli i filtri", camregister: "Nel registro mondiale", camregister2: n => "Altri risultati fra tutte le " + n + " varietà. Aprine una per cercarne le foto.", cammany: n => "Ecco le più vicine su " + n + ". Scrivi più lettere.", camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
   camdrawn: "Disegno, nessuna foto trovata", camseek: "Cerco una foto…", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
   camlands: { USA: "Stati Uniti", Japan: "Giappone", Italy: "Italia", China: "Cina", UK: "Regno Unito", France: "Francia", "New Zealand": "Nuova Zelanda", Belgium: "Belgio", Portugal: "Portogallo", Germany: "Germania", Spain: "Spagna", Netherlands: "Paesi Bassi", Europe: "Europa", Russia: "Russia", Ireland: "Irlanda", Switzerland: "Svizzera", "South Africa": "Sudafrica" },
+  playlists: "Playlist", favourites: "Preferiti", newlist: "Nuova playlist", listname: "Nome della playlist", create: "Crea", done: "Fatto", edit: "Modifica", addtolist: "Aggiungi a una playlist", isfav: "Aggiunto ai preferiti.", nofav: "Tolto dai preferiti.",
+  items: n => n === 0 ? "Vuota" : n + (n === 1 ? " elemento" : " elementi"), trees: n => n + (n === 1 ? " albero" : " alberi"), camellias: n => n + (n === 1 ? " camelia" : " camelie"), sometrees: "Alberi", yourtrees: "Le tue foto",
+  listempty: "Ancora vuota. Aggiungi alberi e camelie da qui, oppure con i pulsanti in cima a ogni scheda.", tapremove: "Tocca quello che vuoi togliere.", takeout: n => "Togli " + n, dellist: "Elimina questa playlist", dellistsure: n => "Eliminare la playlist “" + n + "”? I tuoi alberi e le foto restano nella libreria.",
+  gather2: "Tocca tutto quello che vuoi nella playlist. Tocca di nuovo per toglierlo.", quizlist: "Quiz su questa playlist", tolist: "Torna alla playlist", nolists: "Questo browser non permette di salvare qui, quindi le playlist si perdono quando lo chiudi.",
+  about1: "Su cosa vuoi il quiz?", quizcam: "Guarda un fiore e indovina la varietà, o la sua forma.", knowncam: (n, all) => "Conosci " + n + " camelie su " + all + ".", whichcam: "Quali camelie?", famous: "60 tra le più note", toform: "Foto, scegli la forma del fiore",
+  askname: "Che camelia è?", askcam: n => "Qual è ‘" + n + "’?", askform: "Che forma ha questo fiore?", formfrom: n => "È ‘" + n + "’.", flower: "Fiore",
   quiz: "Quiz", start: "Inizia", quiz1: "Guarda una foto e indovina l'albero.", known: (n, all) => "Conosci " + n + " alberi su " + all + ".", streak: n => "Serie migliore: " + n + ".",
   showme: "Cosa vuoi vedere?", which: "Quali alberi?", kind: "Come vuoi rispondere?", level: "Quanto si somigliano le risposte?", choices: "Quante risposte?", length: "Quante domande?", naming: "Quali nomi?", time: "Tempo per ogni domanda",
   common: "I 60 più comuni", mine: "Quelli che ho trovato", missed: "I miei errori", toname: "Foto, scegli il nome", topicture: "Nome, scegli la foto", totype: "Foto, scrivi il nome", mixed: "Misto",
@@ -2753,14 +2792,15 @@ function drawDeck(box, trees, entry, top) {
 }
 function drawResult() {
   const entry = current, top = el("div", null, "top");
-  top.append(button("‹ " + (entry.opened ? T.library : T.newtree), "quiet", () => { if (entry.opened) go("library"); else { current = null; startOver(); go("home"); } }));
-  if (entry.saved) top.append(eraser(entry));
+  top.append(button("‹ " + (entry.opened === "playlist" ? T.back : entry.opened ? T.library : T.newtree), "quiet", () => { if (entry.opened === "playlist") history.back(); else if (entry.opened) go("library"); else { current = null; startOver(); go("home"); } }));
+  if (entry.saved) top.append(tools(entry));
   drawDeck($("view-result"), entry.result.trees, entry, top);
 }
-function eraser(entry) {
-  const b = button(T.del, "quiet", async () => { if (confirm(T.delsure)) { await store.remove(entry.id); entry.saved = false; current = null; go("library"); } });
+function tools(entry) {
+  const box = listButtons(entry), b = button(T.del, "quiet", async () => { if (confirm(T.delsure)) { await store.remove(entry.id); dropFinds(id => id === entry.id); entry.saved = false; current = null; go("library"); } });
   b.style.color = "var(--bad)";
-  return b;
+  box.append(b);
+  return box;
 }
 function show(i) { deck.scrollTo({ left: i * (cards[0].box.offsetWidth + 12) }); select(i); }
 function select(i) {
@@ -2777,13 +2817,13 @@ function fit() { if (deck && cards[active] && cards[active].box.offsetHeight) de
 new ResizeObserver(fit).observe(document.body);
 
 // ---- A tree of the guide ----
-let opened = null, cameFrom = "guide";      // its key, and the page to go back to
+let opened = null, cameFrom = "guide";      // its key, and the page it was opened from
 async function drawTree() {
   await loadGuide();
   const g = G.get(opened), box = $("view-tree");
   if (!g) return go("guide");
   const top = el("div", null, "top");
-  top.append(button("‹ " + (cameFrom === "guide" ? T.guide : T.back), "quiet", () => cameFrom === "guide" ? go("guide") : history.back()));
+  top.append(button("‹ " + (cameFrom === "guide" ? T.guide : T.back), "quiet", () => cameFrom === "guide" ? go("guide") : history.back()), listButtons(g));
   drawDeck(box, [asTree(g)], null, top);
   let finds = [];
   try { finds = (await store.list()).filter(f => canon(chosenTree(f)) === g.name); } catch {}
@@ -2900,7 +2940,7 @@ async function keepFind(entry, taken) {
     for (const p of taken) pics.push(await smaller(p.url, 1280));
     await store.save({ id: entry.id, time: entry.time, lang: entry.lang, result: entry.result, chosen: entry.chosen, parts: entry.parts, thumb: await smaller(taken[0].url, 360, true) }, pics);
     entry.saved = true;
-    if (current === entry && !$("view-result").hidden) document.querySelector("#view-result .top").append(eraser(entry));
+    if (current === entry && !$("view-result").hidden) document.querySelector("#view-result .top").append(tools(entry));
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (err) { console.warn("Not saved:", err); }
 }
@@ -2920,10 +2960,10 @@ async function refreshFinds() {
 const updated = refreshFinds();
 
 const day = f => new Intl.DateTimeFormat(prefs.lang === "en" ? "en-GB" : prefs.lang, { day: "numeric", month: "short", year: "numeric" }).format(f.time);
-function findButton(f, detail) {
+function findButton(f, detail, from) {
   const b = button(null, "find", async () => {
     startOver();
-    current = { ...f, own: (await store.photos(f.id)) || [f.thumb], saved: true, opened: true };
+    current = { ...f, own: (await store.photos(f.id)) || [f.thumb], saved: true, opened: from || true };
     go("result");
   }), img = el("img");
   img.src = f.thumb; img.alt = "";
@@ -2940,20 +2980,22 @@ async function drawRecent() {
   document.querySelector("#recent .row").replaceChildren(...finds.slice(0, 8).map(f => findButton(f)));
 }
 async function drawLibrary() {
-  const box = $("finds");
+  const box = $("finds"), shelf = drawShelf();
   let finds;
   await updated; await loadGuide();
   try { finds = await store.list(); } catch { return box.replaceChildren(el("p", T.nolibrary, "soft")); }
   if (!finds.length) {
     const blank = el("div", null, "blankpage");
     blank.append(el("h2", T.empty), el("p", prefs.save ? T.empty2 : T.emptyoff, "soft"));
-    return box.replaceChildren(blank);
+    box.replaceChildren(blank);
+    return shelf;
   }
   const grid = el("div", null, "grid");
   grid.append(...finds.map(f => findButton(f, true)));
   const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
   const iphone = "standalone" in navigator && !standalone;
-  box.replaceChildren(...[el("p", T.counts(finds.length, new Set(finds.map(f => canon(chosenTree(f)))).size), "soft"), iphone && el("p", T.safari, "soft"), grid].filter(Boolean));
+  box.replaceChildren(...[el("h2", T.yourtrees), el("p", T.counts(finds.length, new Set(finds.map(f => canon(chosenTree(f)))).size), "soft"), iphone && el("p", T.safari, "soft"), grid].filter(Boolean));
+  return shelf;
 }
 
 // ---- Guide ----
@@ -2969,11 +3011,21 @@ function picked() {
   picking = null;
   $("search").value = aside.text; filter = aside.filter; places.guide = aside.place;
 }
+function treePicture(g) {
+  const first = ["leaf", "tree", "fruit", "bark"].flatMap(p => g.photos[p] || [])[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
+  if (first) { img.alt = ""; img.loading = "lazy"; load(img, first, "small"); }
+  return img;
+}
+function treeTile(g, click) {
+  const b = button(null, "find", click);
+  b.append(treePicture(g), el("span", g.names[prefs.lang], "n"), el("span", g.name, "d latin"));
+  return b;
+}
 const whole = () => { $("search").value = ""; filter = "all"; places.guide = $("filters").scrollLeft = 0; };      // the full guide, from the top
 async function drawGuide() {
   const box = $("trees");
   $("guidetitle").textContent = picking ? picking.title : T.guide;
-  $("pickback").hidden = !picking;
+  $("pickback").hidden = !picking && !gather;
   $("pickback").replaceChildren(button("‹ " + T.back, "quiet", () => history.back()));
   $("clear").hidden = !$("search").value;
   if (!G.size) box.replaceChildren(el("p", T.loading, "soft"));
@@ -2982,7 +3034,7 @@ async function drawGuide() {
   let finds = [];
   try { finds = await store.list(); } catch {}
   const found = new Set(finds.map(settled).filter(Boolean)), all = [...G.values()];
-  $("guidetext").textContent = picking ? picking.text : T.guide2(all.length, all.filter(g => found.has(g.name)).length);
+  $("guidetext").textContent = picking ? picking.text : gather ? T.gather2 : T.guide2(all.length, all.filter(g => found.has(g.name)).length);
   $("filters").replaceChildren(...["all", "swiss", "native", "med", "world", "broad", "conifer", "palm", "small", "poisonous", "found"].map(f => { const b = button(T[f], null, () => { filter = f; drawGuide(); }); b.setAttribute("aria-pressed", f === filter); return b; }));
   const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), words = plain($("search").value.trim());
   const fits = g => ({ ...groups(g), small: g.height[g.height.length - 1] <= 8, poisonous: g.poison > 0, found: found.has(g.name) })[filter]
@@ -2993,13 +3045,9 @@ async function drawGuide() {
   const letter = g => plain(g.names[prefs.lang])[0].toUpperCase(), marks = new Map(), jump = $("letters");
   jump.hidden = words || list.length < 60;
   const tile = g => {
-    const b = button(null, "find", () => {
-      if (picking) picking.take(g);
-      else { opened = g.key; cameFrom = "guide"; go("tree"); }
-    }), first = ["leaf", "tree", "fruit", "bark"].flatMap(p => g.photos[p] || [])[0], img = el(first ? "img" : "span", null, first ? "" : "blank");
-    if (first) { img.alt = ""; img.loading = "lazy"; load(img, first, "small"); }
-    b.append(img, el("span", g.names[prefs.lang], "n"), el("span", g.name, "d latin"));
-    if (found.has(g.name)) b.append(el("span", "✓", "ok"));
+    const b = treeTile(g, () => picking ? picking.take(g) : openThing(g, "guide"));
+    if (gather) collect(b, g);
+    else if (found.has(g.name)) b.append(el("span", "✓", "ok"));
     return b;
   };
   const likely = picking && !words && filter === "all" ? picking.likely().filter(g => !not.includes(g.name)).slice(0, 6) : [];
@@ -3033,7 +3081,12 @@ $("clear").onclick = () => { $("search").value = ""; drawGuide(); };
 // ---- Camellias ----
 // About 800 varieties come with the app, all the others from the register that the server keeps.
 const CAM = new Map();
-let camLoad = null, flower = null, camWords = "";
+let camLoad = null, flower = null, flowerFrom = "guide", camWords = "";      // flowerFrom: the page it was opened from
+// Well-known varieties, all with pictures that were looked at: the quiz starts with these.
+const FAMOUS = new Set("118 584 822 1697 1559 1459 1762 1781 1292 3310 3355 3469 3543 3749 4063 4192 4271 4565 4639 4636 5105 5324 5603 6496 6702 7425 7354 8146 8585 9105 9168 9272 10206 10554 10685 11713 12146 12178 12179 13867 13977 13981 13982 14442 15224 16191 16528 4284 17137 18057 18079 18488 18832 19078 19199 19588 19739 20342 20664 21490".split(" "));
+// Pictures that clearly show one flower form, chosen by looking at each: the only ones for that question of the quiz.
+const FORM_OF = new Map("1:130353564 145975975 145975981 145975988 181798914 41943994 57513334 60433233 45263171 146266415 71326940 2247874 146032664 146032699 131566869 53508927 68518854 58008775 58030937 3278853 131566928 3278828 181801033 25153328 61002443 61002440 41945469 41947200 91929924 10860160 53810564 895961|s:60986233 46831676 160102969 160102971 2247857 61216671 59814286 820081 61094216 62066234 62271902 61777366 91935273 61568845 61778688 46863390 61569148 73231382 1436486 45182908 61189850 19025275 25799311 60996805 2247890 58566329|a:41947112 1875076 41946269 41946216 41945857 41946747 41944581 41946368 816867 160102975 160102977 32128380 160102979|p:18506233 517522 91907664 41946135 62097462 62271774 62317283 57533488 1863089 91923371 6263464|r:53810577 156860761 19025288 104028237 91929905|f:21400214 45024771 48433834 51656576 41946961 41946953 56905105 160102978 189182137 3804460 45024648 710687 26891138 20835952 20806066 37003992 105882954 20826643 156807610 55921556 18506313".split("|").flatMap(x => x.slice(2).split(" ").map(id => [id, x[0]])));
+const NO_FLOWER = new Set("22954066 58016724 100020515 100020512 58017113".split(" "));      // pictures of leaves, buds or the whole shrub
 const camFilter = { color: "", form: "", more: "" };
 function loadCamellias() {
   return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(list => {
@@ -3043,7 +3096,7 @@ function loadCamellias() {
 // Right after a restart the server is still looking up where the register's photographs are.
 // The list then fills up by itself, about ten a minute.
 setInterval(async () => {
-  if (shown !== "camellias" || document.hidden || ![...CAM.values()].some(c => c.soon)) return;
+  if (!["camellias", "playlist", "quiz"].includes(shown) || document.hidden || ![...CAM.values()].some(c => c.soon)) return;
   try {
     const reply = await fetch("/camellias");
     if (!reply.ok) return;
@@ -3053,7 +3106,8 @@ setInterval(async () => {
       old.soon = c.soon;
       if (c.photos.length && !old.photos.length) old.photos = c.photos;
     }
-    for (const b of document.querySelectorAll("#camgrid .find")) if (b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+    for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) if (b.camellia && b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+    if (shown === "quiz") drawQuiz();
   } catch {}
 }, 60000);
 // Looks up the photographs of one variety, and the large version of the one that is shown.
@@ -3153,9 +3207,10 @@ function camPicture(c, big) {
   return img;
 }
 function camTile(c) {
-  const b = button(null, "find", () => { flower = c; go("camellia"); }), img = camPicture(c);
+  const b = button(null, "find", () => openThing(c, shown === "camellia" ? flowerFrom : shown === "playlist" ? shown : "guide")), img = camPicture(c);
   b.camellia = c;
   b.append(img, el("span", c.name, "n"), el("span", upper([T.camcolors[c.color], T.camforms[c.form]].filter(Boolean).join(", ").toLowerCase()) || T.camunknown, "d"));
+  if (gather) collect(b, c);
   return b;
 }
 function camCard() {
@@ -3172,13 +3227,13 @@ const camSort = list => list.sort((a, b) => a.name.localeCompare(b.name, "en"));
 let camAsk = 0;
 async function drawCamellias() {
   const box = $("camgrid");
-  $("camback").replaceChildren(button("\u2039 " + T.back, "quiet", () => history.back()));
+  $("camback").replaceChildren(button("\u2039 " + T.back, "quiet", () => history.back()), ...(gather ? [] : [button(T.quiz + " \u203a", "quiet", () => { setRules({ about: "camellias" }); go("quiz"); })]));
   if ($("camsearch").value !== camWords) $("camsearch").value = camWords;
   $("camclear").hidden = !camWords;
   if (!CAM.size) box.replaceChildren(el("p", T.loading, "soft"));
   await loadCamellias();
   if (!CAM.size) return box.replaceChildren(el("p", T.noguide, "soft"));
-  $("camtext").textContent = T.cam2(CAM.size);
+  $("camtext").textContent = gather ? T.gather2 : T.cam2(CAM.size);
   const chips = (id, key, items) => $(id).replaceChildren(...items.map(([value, text, art]) => {
     const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; drawCamellias(); });
     if (art) b.prepend(art);
@@ -3223,7 +3278,7 @@ async function drawCamellias() {
 
 async function drawCamellia() {
   const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
-  top.append(button("\u2039 " + T.back, "quiet", () => history.back()));
+  top.append(button("\u2039 " + T.back, "quiet", () => history.back()), listButtons(c));
   const hero = button(null, "hero"), row = el("div", null, "thumbs"), by = el("p", null, "by");
   let at = 0, seeking = false;
   const show = n => {
@@ -3250,16 +3305,16 @@ async function drawCamellia() {
     big.onload = () => { const img = hero.querySelector("img"); if (flower === c && c.photos[at] === photo && img) { img.turn = null; img.src = photo.medium; } if ($("viewer").open && gallery[index] === photo) load($("vimg"), photo, "large"); };
     big.src = photo.medium;
   };
-  const fill = () => {
+  const paint = n => {
     row.replaceChildren(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
     row.hidden = c.photos.length < 2;
-    show(0);
+    show(n);
   };
-  if (!c.photos.length && (c.soon || c.wide)) {
+  if (c.wide || (!c.photos.length && c.soon)) {
     seeking = true;
-    askPhotos(c).then(() => { seeking = false; c.wide = 0; if (flower === c) fill(); });
+    askPhotos(c).then(() => { seeking = false; c.wide = 0; if (flower === c) paint(at); });
   }
-  fill();
+  paint(0);
   media.append(hero, row, by);
   const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
   words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
@@ -3281,7 +3336,7 @@ async function drawCamellia() {
   const text = el("section");
   body.append(text);
   await loadCamellias();
-  const near = [...CAM.values()].filter(x => x !== c && x.id !== c.id && c.color && c.form && x.color === c.color && x.form === c.form);
+  const near = [...CAM.values()].filter(x => x.id !== c.id && c.color && c.form && x.color === c.color && x.form === c.form);
   near.sort((a, b) => (b.photos.length > 0) - (a.photos.length > 0) || (b.pattern === c.pattern) - (a.pattern === c.pattern) || (b.size === c.size) - (a.size === c.size));
   if (near.length) {
     const r = el("div", null, "row");
@@ -3306,37 +3361,283 @@ $("camsearch").oninput = () => { camWords = $("camsearch").value; drawCamellias(
 $("camsearch").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
 $("camclear").onmousedown = e => e.preventDefault();
 $("camclear").onclick = () => { camWords = ""; drawCamellias(); };
+// ---- Favourites and playlists: kept on this device only ----
+// They hold trees of the guide { k: "t", id }, camellias { k: "c", id } and your own finds { k: "f", id }.
+// A camellia that doesn't come with the app keeps its facts in the item, as c.
+const HEART = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.300C6.500 16.600 3.500 13.300 3.500 9.500A4.500 4.500 0 0 1 12 7.300a4.500 4.500 0 0 1 8.500 2.200c0 3.800-3 7.100-8.500 10.800z"/></svg>`;
+const ADDTO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" aria-hidden="true"><path d="M3.500 6.500h15M3.500 12h9M3.500 17.500h6.500M17 12.500v8M13 16.500h8"/></svg>`;
+let mylists = [], openList = "fav", editing = false;
+let gather = null;          // the playlist that is being filled in the guide
+function readLists() {
+  let all = null;
+  try { all = JSON.parse(localStorage.getItem("treeid-lists")); } catch {}
+  mylists = Array.isArray(all) ? all.filter(l => l && l.id && Array.isArray(l.items)) : [];
+  if (!mylists.some(l => l.id === "fav")) mylists.unshift({ id: "fav", items: [] });
+}
+readLists();
+addEventListener("storage", e => { if (e.key === "treeid-lists") readLists(); });       // changed in another window
+function saveLists() {
+  let kept = true;
+  try { localStorage.setItem("treeid-lists", JSON.stringify(mylists)); } catch { kept = false; }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if (!kept) setTimeout(() => toast(T.nolists));          // after any other message
+}
+const listOf = id => mylists.find(l => l.id === id);
+const titleOf = l => l.id === "fav" ? T.favourites : l.name;
+const holds = (l, item) => l.items.some(x => x.k === item.k && x.id === item.id);
+function flip(l, item) {
+  const had = holds(l, item);
+  if (had) l.items = l.items.filter(x => x.k !== item.k || x.id !== item.id); else l.items.push(item);
+  saveLists();
+  return !had;
+}
+function newList(name) {
+  const l = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, items: [] };
+  mylists.push(l);
+  saveLists();
+  return l;
+}
+// A find that was deleted leaves all playlists.
+function dropFinds(gone) {
+  for (const l of mylists) l.items = l.items.filter(x => x.k !== "f" || !gone(x.id));
+  saveLists();
+}
+const isFind = x => !!x.result, isCam = x => !x.key && !x.result;
+const LASTING = ["id", "name", "also", "from", "ja", "year", "land", "color", "second", "pattern", "form", "size", "season", "scent", "gone"];
+function itemOf(x) {
+  if (isFind(x)) return { k: "f", id: x.id };
+  if (x.key) return { k: "t", id: x.key };
+  if (CAM.has(x.id)) return { k: "c", id: x.id };
+  const c = {}, p = x.photos[0];
+  for (const field of LASTING) if (x[field]) c[field] = x[field];
+  if (p) c.photos = [{ small: p.small, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
+  return { k: "c", id: x.id, c };
+}
+// The trees, camellias and finds of a playlist.
+const visitors = new Map();
+function visitor(item) {
+  if (!item.c) return null;
+  if (!visitors.has(item.id)) visitors.set(item.id, { ...item.c, photos: (item.c.photos || []).map(p => ({ ...p })), wide: 1 });
+  return visitors.get(item.id);
+}
+const contents = (l, finds) => l.items.map(item => item.k === "t" ? G.get(item.id) : item.k === "f" ? finds.find(f => f.id === item.id) : CAM.get(item.id) || visitor(item)).filter(Boolean);
+async function gatherAll(some) {
+  await loadGuide(); await updated;
+  if (some.some(l => l.items.some(x => x.k === "c"))) await loadCamellias();
+  try { return await store.list(); } catch { return []; }
+}
+const nameThing = x => isFind(x) ? nameOf(chosenTree(x)) : x.key ? x.names[prefs.lang] : x.name;
+function openThing(x, from) {
+  if (x.key) { opened = x.key; cameFrom = from; go("tree"); }
+  else { flower = x; flowerFrom = from; go("camellia"); }
+}
 
-// ---- Quiz ----
+// The heart, and the button for the playlists, on every page of a tree or camellia.
+function listButtons(x) {
+  const box = el("div", null, "tools"), heart = button(null, "icon", () => { toast(flip(listOf("fav"), itemOf(x)) ? T.isfav : T.nofav); paint(); });
+  const more = button(null, "icon", () => sheet(x, paint));
+  const paint = () => {
+    heart.setAttribute("aria-pressed", holds(listOf("fav"), itemOf(x)));
+    more.setAttribute("aria-pressed", mylists.some(l => l.id !== "fav" && holds(l, itemOf(x))));
+  };
+  heart.innerHTML = HEART; more.innerHTML = ADDTO;
+  heart.setAttribute("aria-label", T.favourites); more.setAttribute("aria-label", T.addtolist);
+  paint();
+  box.append(heart, more);
+  return box;
+}
+// Choose the playlists for something, or make a new one. Without a thing it only makes a new one.
+function sheet(x, changed) {
+  const box = $("sheet"), inner = el("div");
+  const draw = () => {
+    const form = el("form", null, "typing"), input = el("input"), make = el("button", T.create, "solid");
+    input.type = "text"; input.maxLength = 60; input.placeholder = T.listname; input.setAttribute("aria-label", T.listname); input.autocomplete = "off";
+    make.type = "submit";
+    form.append(input, make);
+    form.onsubmit = e => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return input.focus();
+      const l = newList(name);
+      if (!x) { box.close(); openList = l.id; return go("playlist"); }
+      flip(l, itemOf(x));
+      draw(); changed();
+    };
+    const rows = el("div", null, "picks");
+    if (x) rows.append(...mylists.map(l => {
+      const b = button(null, null, () => { flip(l, itemOf(x)); draw(); changed(); }), words = el("span", titleOf(l)), on = holds(l, itemOf(x));
+      words.append(el("small", T.items(l.items.length)));
+      b.append(words, el("i", on ? "✓" : ""));
+      b.setAttribute("aria-pressed", on);
+      return b;
+    }));
+    inner.replaceChildren(el("h2", x ? T.addtolist : T.newlist), ...(x ? [el("p", nameThing(x), "soft"), rows, el("h3", T.newlist)] : []), form, button(x ? T.done : T.cancel, "wide quiet", () => box.close()));
+    if (!x) setTimeout(() => input.focus(), 60);
+  };
+  draw();
+  box.replaceChildren(inner);
+  if (!box.open) box.showModal();
+}
+$("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").close(); };
+
+// ---- The playlists in the library, and one of them ----
+function thingPicture(x) {
+  if (isFind(x)) { const img = el("img"); img.src = x.thumb; img.alt = ""; return img; }
+  return x.key ? treePicture(x) : camPicture(x);
+}
+function cover(l, things) {
+  const box = el("div", null, "cover");
+  if (!things.length) { box.classList.add("blank"); box.innerHTML = l.id === "fav" ? HEART : ADDTO; return box; }
+  if (things.length > 3) box.classList.add("four");
+  box.append(...things.slice(0, things.length > 3 ? 4 : 1).map(thingPicture));
+  return box;
+}
+async function drawShelf() {
+  const finds = await gatherAll(mylists), row = el("div", null, "row");
+  row.append(...mylists.map(l => {
+    const things = contents(l, finds), b = button(null, "find", () => { openList = l.id; places.playlist = 0; go("playlist"); });
+    b.append(cover(l, things), el("span", titleOf(l), "n"), el("span", T.items(things.length), "d"));
+    return b;
+  }));
+  const add = button(null, "find new", () => sheet(null)), plus = el("div", "+", "cover blank");
+  add.append(plus, el("span", T.newlist, "n"));
+  row.append(add);
+  $("shelf").replaceChildren(el("h2", T.playlists), row);
+}
+async function drawPlaylist() {
+  const l = listOf(openList), box = $("view-playlist"), top = el("div", null, "top"), own = l.id !== "fav";
+  const finds = await gatherAll([l]);
+  if (openList !== l.id || !listOf(l.id)) return;
+  const things = contents(l, finds), trees = things.filter(x => !isCam(x)).length, quiz = playable(things);
+  top.append(button("‹ " + T.library, "quiet", () => go("library")));
+  if (things.length || own) {
+    const b = button(editing ? T.done : T.edit, "quiet", () => { editing = !editing; drawPlaylist(); });
+    b.setAttribute("aria-pressed", editing);
+    top.append(b);
+  }
+  const title = el("h1", titleOf(l)), parts = [top, title];
+  title.tabIndex = -1;
+  if (editing && own) {
+    const name = el("input", null, "rename");
+    name.type = "text"; name.maxLength = 60; name.value = l.name; name.setAttribute("aria-label", T.listname); name.autocomplete = "off";
+    name.onchange = () => { l.name = name.value.trim() || l.name; name.value = l.name; title.textContent = l.name; saveLists(); };
+    name.onkeydown = e => { if (e.key === "Enter") name.blur(); };
+    parts.push(name);
+  }
+  parts.push(el("p", things.length ? editing ? T.tapremove : [trees && T.trees(trees), things.length - trees && T.camellias(things.length - trees)].filter(Boolean).join(", ") : T.listempty, "soft"));
+  if (!editing) {
+    const acts = el("div", null, "acts");
+    acts.append(button("+ " + T.sometrees, null, () => fill(l, "guide")), button("+ " + T.cam, null, () => fill(l, "camellias")));
+    parts.push(acts);
+    if (quiz.length > 1) parts.push(button(T.quizlist, "solid wide", () => begin(quiz, quiz)));
+  }
+  const grid = el("div", null, "grid");
+  grid.append(...things.map(x => {
+    const b = isFind(x) ? findButton(x, true, "playlist") : x.key ? treeTile(x, () => openThing(x, "playlist")) : camTile(x);
+    if (editing) {
+      b.onclick = () => { flip(l, itemOf(x)); drawPlaylist(); };
+      b.querySelector(".ok")?.remove();
+      b.append(el("span", "×", "ok off"));
+      b.setAttribute("aria-label", T.takeout(nameThing(x)));
+    }
+    return b;
+  }));
+  parts.push(grid);
+  if (editing && own) parts.push(button(T.dellist, "wide danger", () => {
+    if (!confirm(T.dellistsure(l.name))) return;
+    mylists = mylists.filter(other => other !== l);
+    saveLists(); go("library");
+  }));
+  box.replaceChildren(...parts);
+  // Photographs of varieties that were added before the server had looked for them.
+  for (const c of things.filter(x => isCam(x) && x.wide && !x.photos.length)) {
+    await askPhotos(c);
+    if (shown !== "playlist" || openList !== l.id) return;
+    if (!c.photos.length) continue;
+    const at = l.items.findIndex(x => x.k === "c" && x.id === c.id), b = [...grid.children].find(b => b.camellia === c);
+    if (at >= 0) { l.items[at] = itemOf(c); saveLists(); }
+    if (b) b.querySelector("img").replaceWith(camPicture(c));
+  }
+}
+
+// Fills a playlist: in the guide and among the camellias, every tap adds or removes one.
+function fill(l, where) {
+  gather = l.id; whole(); camWords = ""; Object.assign(camFilter, { color: "", form: "", more: "" }); places.camellias = 0;
+  go(where);
+}
+function tick(b, on) {
+  b.querySelector(".ok")?.remove();
+  if (on) b.append(el("span", "✓", "ok"));
+  b.setAttribute("aria-pressed", on);
+}
+// Makes a tile add to the playlist instead of opening its page.
+function collect(b, x) {
+  const l = listOf(gather);
+  tick(b, holds(l, itemOf(x)));
+  b.onclick = () => { tick(b, flip(l, itemOf(x))); drawGather(); };
+}
+function drawGather() {
+  const l = gather && listOf(gather), bar = $("gather");
+  bar.hidden = !l;
+  document.body.classList.toggle("gathering", !!l);
+  if (!l) return;
+  const words = el("span", titleOf(l));
+  words.append(el("small", T.items(l.items.length)));
+  bar.replaceChildren(words, button(T.done, "solid", () => { openList = l.id; go("playlist"); }));
+}
+
+// ---- Quiz: on trees, on camellias, or on a playlist with both ----
 const PARTS = ["leaf", "bark", "fruit", "tree"];
-const rules = Object.assign({ parts: PARTS.slice(), pool: "common", kind: "toname", level: "medium", choices: 4, length: 10, naming: "everyday", time: 0 }, prefs.quiz);
-let learned = { trees: {}, best: 0 };          // key: [right, wrong, right in a row]
+const FORMLIST = ["1", "s", "a", "p", "r", "f"];      // from few petals to many
+const rules = Object.assign({ about: "trees", campool: "famous", camkind: "mixed", parts: PARTS.slice(), pool: "common", kind: "toname", level: "medium", choices: 4, length: 10, naming: "everyday", time: 0 }, prefs.quiz);
+const setRules = change => { Object.assign(rules, change); keep({ quiz: { ...rules } }); };
+let learned = { trees: {}, cams: {}, best: 0 };          // key: [right, wrong, right in a row]
 try { learned = Object.assign(learned, JSON.parse(localStorage.getItem("treeid-quiz"))); } catch {}
 const remember = () => { try { localStorage.setItem("treeid-quiz", JSON.stringify(learned)); } catch {} };
 let game = null, clock = 0;
 const random = list => list[Math.floor(Math.random() * list.length)];
 const shuffle = list => { list = list.slice(); for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
 const groups = g => ({ all: true, swiss: !"MW".includes(g.origin || "-"), native: !!g.origin && "NS".includes(g.origin), med: g.origin === "M", world: g.origin === "W", broad: g.kind === "broad", conifer: g.kind === "conifer", palm: g.kind === "palm" });
-const partsOf = g => rules.parts.filter(p => g.photos[p] && g.photos[p].length);
+const photosIn = (x, part) => isCam(x) ? x.photos.filter(p => !p.scan && !NO_FLOWER.has(p.id)) : x.photos[part] || [];      // pages of books often show the name
+const formShots = c => c.photos.filter(p => FORM_OF.has(p.id));
+const partsOf = x => (isCam(x) ? ["flower"] : rules.parts).filter(p => photosIn(x, p).length);
+const book = x => isCam(x) ? learned.cams : learned.trees, record = x => book(x)[x.key || x.id];
 
-function poolOf(name, found) {
-  return [...G.values()].filter(g => partsOf(g).length && ({ ...groups(g), common: g.common,
-    mine: found.has(g.name), missed: (learned.trees[g.key] || [0, 0, 1])[2] === 0 })[name]);
+let foundTrees = new Set(), quizFinds = [];
+// What can be asked of the things in a playlist. A find counts as its species.
+const playable = things => [...new Set(things.map(x => isFind(x) ? guideOf(chosenTree(x)) : x).filter(Boolean))].filter(x => partsOf(x).length);
+function poolOf(name) {
+  const cams = rules.about === "camellias", missed = x => (record(x) || [0, 0, 1])[2] === 0;
+  if (name.startsWith("list:")) { const l = listOf(name.slice(5)); return l ? playable(contents(l, quizFinds)).filter(x => isCam(x) === cams && (!cams || rules.camkind !== "toform" || formShots(x).length)) : []; }
+  if (cams) return [...CAM.values()].filter(c => partsOf(c).length && (rules.camkind !== "toform" || formShots(c).length) && ({ famous: FAMOUS.has(c.id), park: c.park, two: c.pattern, every: true, missed: missed(c) })[name]);
+  return [...G.values()].filter(g => partsOf(g).length && ({ ...groups(g), common: g.common, mine: foundTrees.has(g.name), missed: missed(g) })[name]);
 }
-let foundTrees = new Set();
 async function drawQuiz() {
   const box = $("view-quiz");
   if (!G.size) box.replaceChildren(el("h1", T.quiz), el("p", T.loading, "soft"));
   await loadGuide(); await updated;
-  if (!G.size) return box.replaceChildren(el("h1", T.quiz), el("p", T.noguide, "soft"));
-  try { foundTrees = new Set((await store.list()).map(settled).filter(Boolean)); } catch {}
-  const known = Object.values(learned.trees).filter(x => x[2] >= 2).length, missed = poolOf("missed", foundTrees).length;
+  const cams = rules.about === "camellias", seen = cams ? learned.cams : learned.trees;
+  if (cams) await loadCamellias();
+  quizFinds = await gatherAll(mylists);
+  for (const [key, usual] of [["pool", "common"], ["campool", "famous"]]) if (rules[key].startsWith("list:") && !listOf(rules[key].slice(5))) setRules({ [key]: usual });
+  if (!(cams ? CAM : G).size) return box.replaceChildren(el("h1", T.quiz), el("p", T.noguide, "soft"));
+  foundTrees = new Set(quizFinds.map(settled).filter(Boolean));
+  const known = Object.values(seen).filter(x => x[2] >= 2).length, missed = poolOf("missed").length, tried = Object.keys(seen).length;
   const head = el("div", null, "quizhead"), title = el("h1", T.quiz);
   title.tabIndex = -1;
-  head.append(title, el("p", T.quiz1 + (Object.keys(learned.trees).length ? " " + T.known(known, G.size) + (learned.best > 1 ? " " + T.streak(learned.best) : "") : ""), "soft"));
+  head.append(title, el("p", (cams ? T.quizcam : T.quiz1) + (tried ? " " + (cams ? T.knowncam(known, CAM.size) : T.known(known, G.size)) : "") + (tried && learned.best > 1 ? " " + T.streak(learned.best) : ""), "soft"));
+  const about = el("div", null, "choice about");
+  about.append(...[["trees", T.sometrees], ["camellias", T.cam]].map(([value, text]) => {
+    const l = el("label"), i = el("input");
+    i.type = "radio"; i.name = "about"; i.checked = rules.about === value; i.onchange = () => save({ about: value });
+    l.append(i, el("span", text));
+    return l;
+  }));
+  about.setAttribute("role", "radiogroup"); about.setAttribute("aria-label", T.about1);
+  head.append(about);
   const start = button(T.start, "solid wide", () => begin()), parts = [head, start];
-  if (missed) parts.push(button(T.practise + " (" + missed + ")", "wide", () => begin(poolOf("missed", foundTrees))));
-  const save = change => { Object.assign(rules, change); keep({ quiz: { ...rules } }); drawQuiz(); };
+  if (missed) parts.push(button(T.practise + " (" + missed + ")", "wide", () => begin(poolOf("missed"))));
+  const save = change => { setRules(change); drawQuiz(); };
   const group = (label, items, on, press, extra) => {
     const set = el("fieldset"), chips = el("div", null, "chips");
     chips.append(...items.map(([value, text]) => {
@@ -3349,52 +3650,70 @@ async function drawQuiz() {
     parts.push(set);
   };
   const one = (label, key, items, extra) => group(label, items, v => rules[key] === v, v => save({ [key]: v }), extra);
+  const own = mylists.filter(l => l.items.length).map(l => ["list:" + l.id, (l.id === "fav" ? "♥ " : "") + titleOf(l)]).filter(([value]) => poolOf(value).length), size = p => poolOf(p).length;
+  if (cams) {
+    one(T.whichcam, "campool", [["famous", T.famous], ["park", T.campark], ["two", T.camtwo], ["every", T.camany], ["missed", T.missed], ...own], size);
+    one(T.kind, "camkind", ["mixed", "toname", "topicture", "toform", "totype"].map(k => [k, T[k]]));
+  } else {
   group(T.showme, PARTS.map(p => [p, T[p]]), p => rules.parts.includes(p), p => {
     const next = rules.parts.includes(p) ? rules.parts.filter(x => x !== p) : [...rules.parts, p];
     if (next.length) save({ parts: next }); else toast(T.oneleast);
   });
-  one(T.which, "pool", ["common", "swiss", "native", "med", "world", "all", "broad", "conifer", "palm", "mine", "missed"].map(p => [p, T[p]]), p => poolOf(p, foundTrees).length);
+  one(T.which, "pool", ["common", "swiss", "native", "med", "world", "all", "broad", "conifer", "palm", "mine", "missed"].map(p => [p, T[p]]).concat(own), size);
   one(T.kind, "kind", ["toname", "topicture", "totype", "mixed"].map(k => [k, T[k]]));
-  if (rules.kind !== "totype") {
+  }
+  if ((cams ? rules.camkind : rules.kind) !== "totype") {
     one(T.level, "level", ["easy", "medium", "hard"].map(l => [l, T[l]]));
     one(T.choices, "choices", [2, 3, 4, 6].map(n => [n, String(n)]));
   }
   one(T.length, "length", [5, 10, 20, 0].map(n => [n, n ? String(n) : T.endless]));
   one(T.time, "time", [0, 20, 10, 5].map(n => [n, n ? T.seconds(n) : T.notime]));
-  one(T.naming, "naming", ["everyday", "latin", "bothnames"].map(n => [n, T[n]]));
-  if (Object.keys(learned.trees).length) parts.push(button(T.reset, "wide quiet", () => { if (confirm(T.resetsure)) { learned = { trees: {}, best: 0 }; remember(); drawQuiz(); } }));
+  if (!cams) one(T.naming, "naming", ["everyday", "latin", "bothnames"].map(n => [n, T[n]]));
+  if (tried) parts.push(button(T.reset, "wide quiet", () => { if (confirm(T.resetsure)) { learned = { ...learned, best: 0, [cams ? "cams" : "trees"]: {} }; remember(); drawQuiz(); } }));
   box.replaceChildren(...parts);
 }
 
-function begin(trees) {
-  const mistakes = trees || rules.pool === "missed";
-  trees = trees || poolOf(rules.pool, foundTrees);
-  if (!trees.length) return toast(T.toofew);
-  game = { trees, log: [], run: 0, used: new Set(), length: mistakes ? Math.min(trees.length, rules.length || 20) : rules.length };
+// Without things it asks about the chosen pool. home: the things of the playlist that it started from.
+// kinds: which question to ask again, when the mistakes are practised.
+function begin(things, home, kinds) {
+  const pool = rules.about === "camellias" ? rules.campool : rules.pool, few = things || pool === "missed" || pool.startsWith("list:");
+  things = things || poolOf(pool);
+  if (!things.length) return toast(T.toofew);
+  game = { things, home, kinds, log: [], run: 0, used: new Set(), length: few ? Math.min(things.length, rules.length || (home ? 1e9 : 20)) : rules.length };
   game.now = question(); game.after = question();
   go("play");
 }
-// Trees you got wrong come back more often, those you know less often.
+const warm = url => { const img = new Image(); img.referrerPolicy = "no-referrer"; img.src = url; };
+// Those you got wrong come back more often, those you know less often.
 function question() {
-  let left = game.trees.filter(g => !game.used.has(g.key));
-  if (!left.length) { game.used.clear(); left = game.trees.filter(g => !game.now || g !== game.now.tree || game.trees.length === 1); }
-  const weight = g => { const x = learned.trees[g.key]; return !x ? 1.5 : x[2] === 0 ? 4 : x[2] === 1 ? 1.5 : .5; };
+  let left = game.things.filter(x => !game.used.has(x));
+  if (!left.length) { game.used.clear(); left = game.things.filter(x => !game.now || x !== game.now.tree || game.things.length === 1); }
+  const weight = g => { const x = record(g); return !x ? 1.5 : x[2] === 0 ? 4 : x[2] === 1 ? 1.5 : .5; };
   let at = Math.random() * left.reduce((sum, g) => sum + weight(g), 0), tree = left[left.length - 1];
   for (const g of left) if ((at -= weight(g)) <= 0) { tree = g; break; }
-  game.used.add(tree.key);
-  const part = random(partsOf(tree)), photo = random(tree.photos[part]), kind = rules.kind === "mixed" ? random(["toname", "toname", "topicture"]) : rules.kind;
-  const q = { tree, part, photo, kind, start: 0 };
-  if (kind !== "totype") {
-    q.options = shuffle([tree, ...others(tree, part, rules.choices - 1)]);
-    q.photos = q.options.map(g => g === tree ? photo : random(g.photos[part]));
+  game.used.add(tree);
+  const part = random(partsOf(tree)), cam = isCam(tree), shots = cam ? formShots(tree) : [], rule = cam ? rules.camkind : rules.kind;
+  let kind = (game.kinds && game.kinds.get(tree)) || (rule !== "mixed" ? rule : random(cam ? ["toname", "toform", "topicture"] : ["toname", "toname", "topicture"]));
+  if (kind === "toform" && !shots.length) kind = "toname";
+  const photo = random(kind === "toform" ? shots : photosIn(tree, part)), q = { tree, part, photo, kind, right: kind === "toform" ? FORM_OF.get(photo.id) : tree, start: 0 };
+  if (kind === "toform") {
+    // Anemone and peony, or rose form and formal double, can look the same, so they are never offered together.
+    const twin = { a: "p", p: "a", r: "f", f: "r" }[q.right], place = FORMLIST.indexOf(q.right), far = f => Math.abs(FORMLIST.indexOf(f) - place) * ({ easy: -1, hard: 1 }[rules.level] || 0) + Math.random();
+    const rest = FORMLIST.filter(f => f !== q.right && f !== twin).map(f => [far(f), f]).sort((a, b) => a[0] - b[0]).slice(0, rules.choices - 1).map(x => x[1]);
+    q.options = FORMLIST.filter(f => f === q.right || rest.includes(f));
+  } else if (kind !== "totype") {
+    q.options = shuffle([tree, ...(cam ? otherCams(tree, kind, rules.choices - 1) : others(tree, part, rules.choices - 1))]);
+    q.photos = q.options.map(g => g === tree ? photo : random(photosIn(g, part)));
   }
-  if (kind === "topicture") q.photos.forEach(p => { new Image().src = p.small; }); else { const img = new Image(); img.referrerPolicy = "no-referrer"; img.src = photo.medium; }
+  if (kind === "topicture") q.photos.forEach(p => warm(p.small));
+  else if (photo.medium) warm(photo.medium);
+  else if (photo.register) { warm(photo.small); q.larger = askPhotos(tree, tree.photos.indexOf(photo)).then(() => { if (photo.medium) warm(photo.medium); }); }
   return q;
 }
 const genusOf = g => g.key.split(" ")[0];
 function others(tree, part, count) {
-  const usable = list => list.filter(g => g !== tree && g.photos[part] && g.photos[part].length);
-  let near = usable(game.trees);
+  const usable = list => list.filter(g => g !== tree && !isCam(g) && g.photos[part] && g.photos[part].length);
+  let near = usable(game.things);
   if (near.length < count + 2) near = usable([...G.values()]);
   const close = g => {
     if (rules.level === "easy") return (genusOf(g) !== genusOf(tree) ? 10 : 0) + Math.random() * 9;
@@ -3402,15 +3721,27 @@ function others(tree, part, count) {
     const alike = (kin ? 8 : 0) + (genusOf(g) === genusOf(tree) ? 7 : 0) + (two ? 5 : 0) + (g.kind === tree.kind ? 4 : 0);
     return rules.level === "hard" ? alike + Math.random() * 2 : (g.kind === tree.kind ? 10 : 0) + (alike > 4 ? -3 : 0) + Math.random() * 9;
   };
-  if (rules.level === "hard") near = usable([...G.values()]).filter(g => game.trees.includes(g) || g.common || genusOf(g) === genusOf(tree));
+  if (rules.level === "hard") near = usable([...G.values()]).filter(g => game.things.includes(g) || g.common || genusOf(g) === genusOf(tree));
   return near.map(g => [close(g), g]).sort((a, b) => b[0] - a[0]).slice(0, count).map(x => x[1]);
 }
-const label = g => rules.naming === "latin" ? g.name : g.names[prefs.lang];
+function otherCams(c, kind, count) {
+  const mine = camPlain(c.name), sister = x => camPlain(x.name).includes(mine) || mine.includes(camPlain(x.name));
+  const usable = list => list.filter(x => isCam(x) && x !== c && (rules.level === "hard" || !sister(x)) && (kind !== "topicture" || photosIn(x).length));
+  let near = usable(game.things);
+  if (near.length < count + 2 || rules.level === "hard") near = usable([...new Set([...game.things, ...CAM.values()])]);
+  const close = x => {
+    const alike = (x.color === c.color ? 5 : 0) + (x.form === c.form ? 4 : 0) + (!x.pattern === !c.pattern ? 2 : 0) + (sister(x) ? 3 : 0);
+    return rules.level === "easy" ? Math.random() * 4 - alike : rules.level === "hard" ? alike + (game.things.includes(x) ? 3 : 0) + Math.random() * 3 : (alike > 8 ? -4 : alike) + Math.random() * 9;
+  };
+  return near.map(x => [close(x), x]).sort((a, b) => b[0] - a[0]).slice(0, count).map(x => x[1]);
+}
+const label = g => isCam(g) ? g.name : rules.naming === "latin" ? g.name : g.names[prefs.lang];
+const optionName = (q, option) => q.kind === "toform" ? T.camforms[option] : label(option);
 const plainPhoto = (p, answered) => answered ? p : { ...p, page: "" };      // the page's address holds the name
 
 function drawPlay() {
   const q = game.now, box = $("view-play"), number = game.log.length + (q.answer ? 0 : 1), top = el("div", null, "top"), steps = el("div", null, "steps"), done = el("i");
-  top.append(button("‹ " + T.stop, "quiet", () => { clearTimeout(clock); if (game.log.length) go("score"); else go("quiz"); }),
+  top.append(button("‹ " + T.stop, "quiet", () => { clearTimeout(clock); go(game.log.length ? "score" : game.home ? "playlist" : "quiz"); }),
     el("span", (game.length ? number + T.of + game.length : String(number)) + (game.run > 1 ? " · " + T.run(game.run) : ""), "soft"));
   done.style.width = (game.length ? (number - 1 + (q.answer ? 1 : 0)) / game.length * 100 : 100) + "%";
   steps.append(done);
@@ -3421,7 +3752,7 @@ function drawPlay() {
     parts.push(c);
   }
   if (q.kind === "topicture") {
-    parts.push(el("h1", T.askwhich(label(q.tree)), "asked"));
+    parts.push(el("h1", (isCam(q.tree) ? T.askcam : T.askwhich)(label(q.tree)), "asked"));
     const grid = el("div", null, "options pics");
     grid.append(...q.options.map((g, i) => {
       const b = button(null, null, () => answer(g)), img = el("img");
@@ -3436,15 +3767,17 @@ function drawPlay() {
     const shot = button(null, "shown", () => view(T[q.part], [plainPhoto(q.photo, q.answer)])), img = el("img");
     img.alt = T[q.part]; load(img, q.photo, "medium", unusable);
     shot.append(img, el("span", T[q.part], "tag"));
-    parts.push(shot, el("h1", T.ask, "asked"));
+    if (q.larger && !q.photo.medium) q.larger.then(() => { if (q.photo.medium && img.isConnected) { img.turn = null; img.src = q.photo.medium; } });
+    parts.push(shot, el("h1", q.kind === "toform" ? T.askform : isCam(q.tree) ? T.askname : T.ask, "asked"));
     if (q.kind === "totype") parts.push(typing(q));
     else {
       const list = el("div", null, "options");
       list.append(...q.options.map(g => {
-        const b = button(null, null, () => answer(g)), text = el("span", label(g));
-        if (rules.naming === "bothnames") text.append(el("em", g.name));
+        const b = button(null, null, () => answer(g)), text = el("span", optionName(q, g)), mine = q.kind === "toform" && el("img");
+        if (rules.naming === "bothnames" && g.key) text.append(el("em", g.name));
+        if (mine) { mine.src = drawFlower({ color: "p", form: g }); mine.alt = ""; b.classList.add("form"); b.append(mine); }
         b.append(text); mark(b, g, q);
-        if (q.answer && (g === q.tree || g === q.answer.pick)) b.append(el("span", g === q.tree ? "✓" : "✗"));
+        if (q.answer && (g === q.right || g === q.answer.pick)) b.append(el("span", g === q.right ? "✓" : "✗"));
         return b;
       }));
       parts.push(list);
@@ -3458,7 +3791,7 @@ function drawPlay() {
 function mark(b, g, q) {
   if (!q.answer) return;
   b.disabled = true;
-  b.classList.add(g === q.tree ? "yes" : g === q.answer.pick ? "no" : "dim");
+  b.classList.add(g === q.right ? "yes" : g === q.answer.pick ? "no" : "dim");
 }
 function typing(q) {
   const form = el("form", null, "typing"), input = el("input"), hint = el("p", "", "soft"), skip = button(T.dontknow, "quiet", () => answer(null)), wrap = el("div");
@@ -3484,11 +3817,12 @@ function distance(a, b) {
 }
 // Small typing mistakes are fine, unless they make the name of another tree.
 function judgeText(typed, tree) {
-  const said = simple(typed), names = g => [g.name, ...Object.values(g.names)].map(simple);
+  const cam = isCam(tree), said = simple(typed), names = g => (cam ? [g.name.replace(/ \(.*/, ""), ...(g.also || "").split(",")] : [g.name, ...Object.values(g.names)]).map(simple).filter(Boolean);
   const fits = g => Math.min(...names(g).map(n => distance(said, n) - Math.floor(n.length / 6))) ;
   if (names(tree).includes(said)) return "right";
-  const exact = [...G.values()].find(g => names(g).includes(said));
+  const exact = [...(cam ? CAM : G).values()].find(g => names(g).includes(said));
   if (!exact && fits(tree) <= 0) return "right";
+  if (cam) return "wrong";
   const group = [genusOf(tree), simple(T.genera[genusOf(tree)] || "")];
   return (exact && genusOf(exact) === genusOf(tree)) || group.some(n => n && distance(said, n) <= Math.floor(n.length / 6)) ? "genus" : "wrong";
 }
@@ -3497,12 +3831,14 @@ function answer(pick, late, typed) {
   const q = game && game.now;
   if (!q || q.answer || $("view-play").hidden) return;
   clearTimeout(clock);
-  const right = pick === q.tree;
+  const right = pick === q.right;
   q.answer = { pick, late, typed, right };
   game.log.push(q);
   game.run = right ? game.run + 1 : 0;
-  const x = learned.trees[q.tree.key] ||= [0, 0, 0];
-  x[right ? 0 : 1]++; x[2] = right ? x[2] + 1 : 0;
+  if (q.kind !== "toform") {              // knowing the form isn't knowing the variety
+    const x = book(q.tree)[q.tree.key || q.tree.id] ||= [0, 0, 0];
+    x[right ? 0 : 1]++; x[2] = right ? x[2] + 1 : 0;
+  }
   learned.best = Math.max(learned.best, game.run);
   remember();
   drawPlay();
@@ -3510,14 +3846,17 @@ function answer(pick, late, typed) {
 function verdict(q) {
   const { pick, late, right } = q.answer, box = el("div", null, "verdict " + (right ? "good" : "poor")), inner = el("div"), last = game.length && game.log.length >= game.length;
   box.setAttribute("role", "status");
-  const say = (g, named) => { const p = el("p"); p.append(named ? el("b", label(g) + ". ") : "", T[q.part] + ": " + (q.part === "tree" ? T.metres(...g.height) + ". " + g[prefs.lang].tip : g[prefs.lang][q.part]) + "."); return p; };
-  inner.append(el("strong", right ? q.praise ||= random(T.right) : (late ? T.late : T.wrong) + ": " + label(q.tree)), say(q.tree, right));
+  const say = (g, named) => { const p = el("p"); p.append(named ? el("b", optionName(q, g) + ". ") : "", q.kind === "toform" ? T.camformtext[g] : isCam(g) ? camStory(g) : T[q.part] + ": " + (q.part === "tree" ? T.metres(...g.height) + ". " + g[prefs.lang].tip : g[prefs.lang][q.part]) + "."); return p; };
+  inner.append(el("strong", right ? q.praise ||= random(T.right) : (late ? T.late : T.wrong) + ": " + optionName(q, q.right)), say(q.right, right));
   if (pick && !right) inner.append(say(pick, true));
+  if (q.kind === "toform") inner.append(el("p", T.formfrom(q.tree.name), "soft"));
   const acts = el("div", null, "acts");
-  acts.append(button(T.openpage, null, () => { opened = q.tree.key; cameFrom = "quiz"; go("tree"); }), button(last ? T.finish : T.next, "solid", advance));
+  acts.append(button(T.openpage, null, () => openThing(q.tree, "quiz")), button(last ? T.finish : T.next, "solid", advance));
   inner.append(acts); box.append(inner);
   return box;
 }
+// A variety in one line: colour, form, country and year.
+const camStory = c => upper([colorText(c), (T.camforms[c.form] || "").toLowerCase(), T.camlands[c.land] || c.land, c.year].filter(Boolean).join(", ") || T.camunknown) + ".";
 function advance() {
   if (game.length && game.log.length >= game.length) return go("score");
   game.now = game.after; game.after = question();
@@ -3530,17 +3869,18 @@ addEventListener("keydown", e => {
 });
 
 function drawScore() {
-  const box = $("view-score"), all = game.log.length, right = game.log.filter(q => q.answer.right).length, title = el("h1", T.score), wrong = [...new Set(game.log.filter(q => !q.answer.right).map(q => q.tree))];
+  const box = $("view-score"), all = game.log.length, right = game.log.filter(q => q.answer.right).length, title = el("h1", T.score), wrong = new Map(game.log.filter(q => !q.answer.right).map(q => [q.tree, q.kind])), home = game.home;
   title.tabIndex = -1;
   const share = right / all, parts = [title, el("p", right + T.of + all, "total"), el("p", T.scores5[share === 1 ? 4 : share >= .8 ? 3 : share >= .5 ? 2 : share >= .25 ? 1 : 0], "soft")];
-  if (wrong.length) parts.push(button(T.practise + " (" + wrong.length + ")", "solid wide", () => begin(wrong)));
-  parts.push(button(T.again, (wrong.length ? "" : "solid ") + "wide", () => begin()), button(T.change, "wide quiet", () => go("quiz")));
+  if (wrong.size) parts.push(button(T.practise + " (" + wrong.size + ")", "solid wide", () => begin([...wrong.keys()], home, wrong)));
+  parts.push(button(T.again, (wrong.size ? "" : "solid ") + "wide", () => home ? begin(home, home) : begin()), home ? button(T.tolist, "wide quiet", () => go("playlist")) : button(T.change, "wide quiet", () => go("quiz")));
   const list = el("div", null, "review");
   list.append(...game.log.map(q => {
-    const b = button(null, null, () => { opened = q.tree.key; cameFrom = "score"; go("tree"); }), img = el("img"), text = el("span");
+    const b = button(null, null, () => openThing(q.tree, "score")), img = el("img"), text = el("span");
     img.alt = ""; load(img, q.photo, "small");
     text.append(el("b", label(q.tree)));
-    if (!q.answer.right) text.append(el("small", q.answer.pick ? "✗ " + label(q.answer.pick) : q.answer.typed ? "✗ " + q.answer.typed : q.answer.late ? T.late.split(".")[0] : T.dontknow));
+    if (q.kind === "toform") text.append(el("small", T.camforms[q.right]));
+    if (!q.answer.right) text.append(el("small", q.answer.pick ? "✗ " + optionName(q, q.answer.pick) : q.answer.typed ? "✗ " + q.answer.typed : q.answer.late ? T.late.split(".")[0] : T.dontknow));
     b.append(img, text, el("i", q.answer.right ? "✓" : "✗", q.answer.right ? "" : "x"));
     return b;
   }));
@@ -3571,12 +3911,12 @@ $("vclose").onclick = () => $("viewer").close();
 $("viewer").onclose = () => { $("vimg").turn = null; $("vimg").removeAttribute("src"); };
 
 // ---- Moving between the pages ----
-const VIEWS = ["home", "result", "compare", "library", "guide", "tree", "camellias", "camellia", "quiz", "play", "score", "settings"], places = {};
+const VIEWS = ["home", "result", "compare", "library", "playlist", "guide", "tree", "camellias", "camellia", "quiz", "play", "score", "settings"], places = {};
 let shown = "";
 // A page that stays open for days gets the new version by itself, at a moment
 // when nothing would be lost.
 let newer = "", checked = Date.now();
-const calm = () => !busy && !picking && !$("viewer").open && (!photos.length || (current && current.saved)) && !(game && game.now && shown === "play");
+const calm = () => !busy && !picking && !gather && !editing && !$("viewer").open && !$("sheet").open && (!photos.length || (current && current.saved)) && !(game && game.now && shown === "play");
 function renew() {
   let done = "";
   try { done = sessionStorage.getItem("treeid-new"); sessionStorage.setItem("treeid-new", newer); } catch { return false; }
@@ -3599,8 +3939,12 @@ function route() {
   let name = location.hash.slice(1);
   if (!VIEWS.includes(name) || (name === "result" && !current) || (name === "compare" && !duel) || (name === "tree" && !opened)) name = "home";
   if (name === "camellia" && !flower) name = "camellias";
+  if (name === "playlist" && (!listOf(openList) || !shown)) name = "library";
   if ((name === "play" && !(game && game.now)) || (name === "score" && !(game && game.log.length))) name = "quiz";
-  if ($("viewer").open) $("viewer").close();
+  for (const box of ["viewer", "sheet"]) if ($(box).open) $(box).close();
+  if (name !== "guide" && name !== "camellias") gather = null;
+  if (name !== shown) editing = false;
+  drawGather();
   if (newer && newer !== "__VERSION__" && ["library", "guide", "quiz", "settings"].includes(name) && calm() && renew()) return;
   checkVersion();
   if (shown) places[shown] = scrollY;
@@ -3610,13 +3954,15 @@ function route() {
   document.body.classList.toggle("playing", name === "play");
   clearTimeout(clock);
   const from = name === "result" ? current : name === "compare" ? duel.entry : picking && picking.entry;
-  const tab = from ? (from.opened ? "library" : "home") : name === "tree" || name === "compare" || picking ? (cameFrom === "guide" ? "guide" : "quiz") : name.startsWith("camellia") ? "guide" : name === "play" || name === "score" ? "quiz" : name;
+  const section = page => page === "playlist" ? "library" : page === "guide" ? page : "quiz";
+  const tab = gather || name === "playlist" ? "library" : from ? (from.opened ? "library" : "home") : name === "tree" || name === "compare" || picking ? section(cameFrom)
+    : name === "camellia" ? section(flowerFrom) : name === "camellias" ? "guide" : name === "play" || name === "score" ? "quiz" : name;
   document.querySelectorAll(".tabs a").forEach(a => a.hash === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, guide: drawGuide, tree: drawTree, camellias: drawCamellias, camellia: drawCamellia, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
+  const drawn = ({ home: drawRecent, result: drawResult, compare: drawCompare, library: drawLibrary, playlist: drawPlaylist, guide: drawGuide, tree: drawTree, camellias: drawCamellias, camellia: drawCamellia, quiz: drawQuiz, play: drawPlay, score: drawScore, settings: drawNumbers })[name]();
   if (!same) {
     scrollTo(0, 0);
     // Back to a list: to where it was left.
-    if ((name === "library" && shown === "result") || (name === "guide" && ["tree", "camellias", "camellia"].includes(shown) && !picking) || (name === "camellias" && shown === "camellia")) Promise.resolve(drawn).then(() => scrollTo(0, places[name] || 0));
+    if ((name === "library" && ["result", "playlist"].includes(shown)) || (name === "playlist" && ["tree", "camellia", "result"].includes(shown)) || (name === "guide" && ["tree", "camellias", "camellia"].includes(shown) && !picking) || (name === "camellias" && shown === "camellia")) Promise.resolve(drawn).then(() => scrollTo(0, places[name] || 0));
     const h = document.querySelector("#view-" + name + " h1");
     if (shown && h) h.focus({ preventScroll: true });
   }
@@ -3628,7 +3974,7 @@ document.querySelector(".tabs a").addEventListener("click", () => { if (current 
 // The Guide tab always shows the full guide.
 document.querySelector('.tabs a[href="#guide"]').addEventListener("click", () => {
   if (picking) picked();
-  whole();
+  gather = null; whole();
   if (location.hash === "#guide") { route(); scrollTo(0, 0); }
 });
 
@@ -3683,7 +4029,7 @@ for (const [id, key] of [["pscores", "scores"], ["psave", "save"]]) {
   $(id).checked = prefs[key];
   $(id).onchange = e => keep({ [key]: e.target.checked });
 }
-$("wipe").onclick = async () => { if (confirm(T.wipesure)) { await store.clear(); if (current && current.saved) current = null; drawNumbers(); } };
+$("wipe").onclick = async () => { if (confirm(T.wipesure)) { await store.clear(); dropFinds(() => true); if (current && current.saved) current = null; drawNumbers(); } };
 radios("grows", prefs.grows);
 translate();
 loadGuide();

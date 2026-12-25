@@ -4,9 +4,9 @@ A small web app that identifies a tree from photos. It asks two services,
 [Pl@ntNet](https://plantnet.org/) and [FlorID](https://florid.ch/), and combines
 their answers. The best match comes first, with its confidence, pictures, height and
 how to recognise it. Swipe for up to four other candidates, or compare any two trees side by side.
-Every tree is saved in a library on the device. There's a guide to 650 trees and large
+Every tree is saved in a library on the device, where you can also keep favourites and playlists of trees and camellias. There's a guide to 650 trees and large
 shrubs, from Swiss woods to the tropics, and a quiz to learn them. A section on camellias shows 830 varieties by colour and flower form,
-and finds the other 23,000 of the international register by name.
+finds the other 23,000 of the international register by name, and has its own quiz on varieties and flower forms.
 In English and Italian.
 
 It works best with a close-up of one leaf.
@@ -54,6 +54,7 @@ Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.
 | `src/pictures.txt` | The pictures of the guide, chosen by hand from Wikimedia Commons |
 | `src/camellias.txt` | The camellias that come with the app, with their pictures |
 | `src/camellia.js` | The camellia pages, and what they read out of the register's descriptions |
+| `src/lists.js` | Favourites and playlists |
 | `src/login.html` | The access code page |
 
 The limits that decide when a result counts as certain are at the top of `src/server.py`.
@@ -70,7 +71,7 @@ took them, so they are neither in this repository nor copied by the server, whic
 every 5.5 seconds, as the register's robots.txt asks. After a restart of the container that takes about an hour. This is meant
 for private use; ask the register before you use its photographs in any other way.
 
-The library and the quiz progress stay on each device.
+The library, the playlists and the quiz progress stay on each device.
 
 ## Credits
 

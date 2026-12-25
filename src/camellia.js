@@ -1,7 +1,12 @@
 // ---- Camellias ----
 // About 800 varieties come with the app, all the others from the register that the server keeps.
 const CAM = new Map();
-let camLoad = null, flower = null, camWords = "";
+let camLoad = null, flower = null, flowerFrom = "guide", camWords = "";      // flowerFrom: the page it was opened from
+// Well-known varieties, all with pictures that were looked at: the quiz starts with these.
+const FAMOUS = new Set("118 584 822 1697 1559 1459 1762 1781 1292 3310 3355 3469 3543 3749 4063 4192 4271 4565 4639 4636 5105 5324 5603 6496 6702 7425 7354 8146 8585 9105 9168 9272 10206 10554 10685 11713 12146 12178 12179 13867 13977 13981 13982 14442 15224 16191 16528 4284 17137 18057 18079 18488 18832 19078 19199 19588 19739 20342 20664 21490".split(" "));
+// Pictures that clearly show one flower form, chosen by looking at each: the only ones for that question of the quiz.
+const FORM_OF = new Map("1:130353564 145975975 145975981 145975988 181798914 41943994 57513334 60433233 45263171 146266415 71326940 2247874 146032664 146032699 131566869 53508927 68518854 58008775 58030937 3278853 131566928 3278828 181801033 25153328 61002443 61002440 41945469 41947200 91929924 10860160 53810564 895961|s:60986233 46831676 160102969 160102971 2247857 61216671 59814286 820081 61094216 62066234 62271902 61777366 91935273 61568845 61778688 46863390 61569148 73231382 1436486 45182908 61189850 19025275 25799311 60996805 2247890 58566329|a:41947112 1875076 41946269 41946216 41945857 41946747 41944581 41946368 816867 160102975 160102977 32128380 160102979|p:18506233 517522 91907664 41946135 62097462 62271774 62317283 57533488 1863089 91923371 6263464|r:53810577 156860761 19025288 104028237 91929905|f:21400214 45024771 48433834 51656576 41946961 41946953 56905105 160102978 189182137 3804460 45024648 710687 26891138 20835952 20806066 37003992 105882954 20826643 156807610 55921556 18506313".split("|").flatMap(x => x.slice(2).split(" ").map(id => [id, x[0]])));
+const NO_FLOWER = new Set("22954066 58016724 100020515 100020512 58017113".split(" "));      // pictures of leaves, buds or the whole shrub
 const camFilter = { color: "", form: "", more: "" };
 function loadCamellias() {
   return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(list => {
@@ -11,7 +16,7 @@ function loadCamellias() {
 // Right after a restart the server is still looking up where the register's photographs are.
 // The list then fills up by itself, about ten a minute.
 setInterval(async () => {
-  if (shown !== "camellias" || document.hidden || ![...CAM.values()].some(c => c.soon)) return;
+  if (!["camellias", "playlist", "quiz"].includes(shown) || document.hidden || ![...CAM.values()].some(c => c.soon)) return;
   try {
     const reply = await fetch("/camellias");
     if (!reply.ok) return;
@@ -21,7 +26,8 @@ setInterval(async () => {
       old.soon = c.soon;
       if (c.photos.length && !old.photos.length) old.photos = c.photos;
     }
-    for (const b of document.querySelectorAll("#camgrid .find")) if (b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+    for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) if (b.camellia && b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+    if (shown === "quiz") drawQuiz();
   } catch {}
 }, 60000);
 // Looks up the photographs of one variety, and the large version of the one that is shown.
@@ -121,9 +127,10 @@ function camPicture(c, big) {
   return img;
 }
 function camTile(c) {
-  const b = button(null, "find", () => { flower = c; go("camellia"); }), img = camPicture(c);
+  const b = button(null, "find", () => openThing(c, shown === "camellia" ? flowerFrom : shown === "playlist" ? shown : "guide")), img = camPicture(c);
   b.camellia = c;
   b.append(img, el("span", c.name, "n"), el("span", upper([T.camcolors[c.color], T.camforms[c.form]].filter(Boolean).join(", ").toLowerCase()) || T.camunknown, "d"));
+  if (gather) collect(b, c);
   return b;
 }
 function camCard() {
@@ -140,13 +147,13 @@ const camSort = list => list.sort((a, b) => a.name.localeCompare(b.name, "en"));
 let camAsk = 0;
 async function drawCamellias() {
   const box = $("camgrid");
-  $("camback").replaceChildren(button("\u2039 " + T.back, "quiet", () => history.back()));
+  $("camback").replaceChildren(button("\u2039 " + T.back, "quiet", () => history.back()), ...(gather ? [] : [button(T.quiz + " \u203a", "quiet", () => { setRules({ about: "camellias" }); go("quiz"); })]));
   if ($("camsearch").value !== camWords) $("camsearch").value = camWords;
   $("camclear").hidden = !camWords;
   if (!CAM.size) box.replaceChildren(el("p", T.loading, "soft"));
   await loadCamellias();
   if (!CAM.size) return box.replaceChildren(el("p", T.noguide, "soft"));
-  $("camtext").textContent = T.cam2(CAM.size);
+  $("camtext").textContent = gather ? T.gather2 : T.cam2(CAM.size);
   const chips = (id, key, items) => $(id).replaceChildren(...items.map(([value, text, art]) => {
     const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; drawCamellias(); });
     if (art) b.prepend(art);
@@ -191,7 +198,7 @@ async function drawCamellias() {
 
 async function drawCamellia() {
   const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
-  top.append(button("\u2039 " + T.back, "quiet", () => history.back()));
+  top.append(button("\u2039 " + T.back, "quiet", () => history.back()), listButtons(c));
   const hero = button(null, "hero"), row = el("div", null, "thumbs"), by = el("p", null, "by");
   let at = 0, seeking = false;
   const show = n => {
@@ -218,16 +225,16 @@ async function drawCamellia() {
     big.onload = () => { const img = hero.querySelector("img"); if (flower === c && c.photos[at] === photo && img) { img.turn = null; img.src = photo.medium; } if ($("viewer").open && gallery[index] === photo) load($("vimg"), photo, "large"); };
     big.src = photo.medium;
   };
-  const fill = () => {
+  const paint = n => {
     row.replaceChildren(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
     row.hidden = c.photos.length < 2;
-    show(0);
+    show(n);
   };
-  if (!c.photos.length && (c.soon || c.wide)) {
+  if (c.wide || (!c.photos.length && c.soon)) {
     seeking = true;
-    askPhotos(c).then(() => { seeking = false; c.wide = 0; if (flower === c) fill(); });
+    askPhotos(c).then(() => { seeking = false; c.wide = 0; if (flower === c) paint(at); });
   }
-  fill();
+  paint(0);
   media.append(hero, row, by);
   const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
   words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
@@ -249,7 +256,7 @@ async function drawCamellia() {
   const text = el("section");
   body.append(text);
   await loadCamellias();
-  const near = [...CAM.values()].filter(x => x !== c && x.id !== c.id && c.color && c.form && x.color === c.color && x.form === c.form);
+  const near = [...CAM.values()].filter(x => x.id !== c.id && c.color && c.form && x.color === c.color && x.form === c.form);
   near.sort((a, b) => (b.photos.length > 0) - (a.photos.length > 0) || (b.pattern === c.pattern) - (a.pattern === c.pattern) || (b.size === c.size) - (a.size === c.size));
   if (near.length) {
     const r = el("div", null, "row");

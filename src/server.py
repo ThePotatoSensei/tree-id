@@ -822,9 +822,10 @@ class Flowers:
         """What the page needs to show them."""
         found = []
         for number, address, by in self.known.get(variety, (0, []))[1]:
+            scan = {"scan": 1} if self.SCAN.search(by) else {}
             by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
             large = self.large.get(number)
-            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number,
+            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
                           **({"medium": large, "large": large} if large else {})})
         return found
 
