@@ -35,6 +35,11 @@ The server looks for a new `tree_app.py` on the `main` branch every 10 minutes. 
 checks each new version, and goes back to the last working one if it fails.
 **Whatever is on `main` runs on the server.**
 
+Each device may ask Pl@ntNet 100 times a day (`DEVICE_LIMIT`). All devices that signed in
+during the last 7 days share one such limit, so signing in again and again gives nobody
+more. After that only FlorID answers, for 100 more photos. If the access code leaks, change
+`ACCESS_CODE`: that signs out every device.
+
 ## Change it
 
 Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.

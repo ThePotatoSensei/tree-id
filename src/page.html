@@ -331,7 +331,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -363,7 +363,7 @@ const RESULT = 3;                  // saved results of an older kind are counted
 const SLOTS = ["tree", "leaf", "bark", "fruit"];
 const CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.700-2.500h6.600L17 8h3a1 1 0 0 1 1 1v9.500a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.600"/></svg>`;
 const $ = id => document.getElementById(id);
-let photos = [], position = null, busy = false, left = null;
+let photos = [], position = null, busy = false, left = {};      // left: today's requests, for everyone and for this device
 let current = null;                // the result on screen: { id, time, lang, result, own, photos, chosen, saved }
 
 const el = (tag, text, cls) => {
@@ -545,7 +545,7 @@ async function ask(entry) {
     if (reply.status === 401) return location.reload();        // the access code was changed
     const answer = await reply.json();
     if (!reply.ok) throw new Error(explain(answer.error));
-    if (answer.left != null) left = answer.left;
+    left = answer;
     if (!answer.trees.length) {
       const both = answer.plantnet_error && answer.florid_error;
       fail([T.none, both ? T.noneboth : T.nonetip, ...failures(answer)].join(" "));
@@ -1445,7 +1445,13 @@ function translate() {
   waiting("");
 }
 async function drawNumbers() {
-  $("left").textContent = left == null ? T.unknown : left;
+  const count = () => {
+    $("left").textContent = left.left == null ? T.unknown : left.left;
+    $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
+    $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
+  };
+  count();
+  fetch("/version", { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject()).then(r => { left = r; count(); }).catch(() => {});
   let finds = [];
   await updated;
   try { finds = await store.list(); } catch {}

@@ -77,7 +77,13 @@ settings = dict(DEFAULTS)
 busy = threading.BoundedSemaphore(4)        # identifications at the same time
 PHOTO_PAUSE = 1.0           # seconds between two pictures asked from Wikimedia
 RESULT = 3                  # goes up when saved results should be counted again
-quota = {"left": None}                      # Pl@ntNet identifications left today, for everyone
+WORK = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir()))
+
+# --- How much may each device ask? ----------------------------------------------
+# Pl@ntNet grants 500 identifications a day to the whole app.
+DEVICE_LIMIT = 100      # a day, for each device
+NEW_DAYS = 7            # a device counts as new this long. All new ones together share one
+                        # DEVICE_LIMIT, or a thief with the code could sign in again for more
 
 # --- How certain is a result? -------------------------------------------------
 # First values, set from few test photos. "Copy test results" in the app's settings
@@ -168,7 +174,7 @@ def ask_plantnet(images, organs, lang):
             "gbif": str((row.get("gbif") or {}).get("id") or "")})
     seen = [o.get("organ") for o in answer.get("predictedOrgans", [])]
     organs = [o for o in seen + organs if o and o != "auto"]
-    quota["left"] = answer.get("remainingIdentificationRequests")
+    tally.today["left"] = answer.get("remainingIdentificationRequests")
     return species, organs, None
 
 
@@ -325,7 +331,7 @@ def judge(p, f, trust):
     return "genus" if by_genus(trust)[genus] >= GENUS_SURE else "unsure"
 
 
-def identify(data):
+def identify(data, device=("", 0)):
     images = data["images"]
     if not isinstance(images, list) or not 1 <= len(images) <= 5:
         raise ValueError("Send 1 to 5 photos")
@@ -339,7 +345,8 @@ def identify(data):
         raise ValueError("Bad date")
     lang = language(data.get("lang"))
 
-    plantnet, organs, plantnet_error = ask_plantnet(images, organs, lang)
+    short = tally.take(device)              # then FlorID answers alone
+    plantnet, organs, plantnet_error = ([], [], short) if short else ask_plantnet(images, organs, lang)
     names = []
     for row in plantnet:
         genus, epithet, hybrid = split_name(row["name"])
@@ -347,7 +354,7 @@ def identify(data):
     florid, florid_error = ask_florid(images, names, place, date)
     pair_synonyms(plantnet, florid)
     return {"plantnet_error": plantnet_error, "florid_error": florid_error,
-            "organs": organs, "left": quota["left"], **rank(plantnet, florid, lang)}
+            "organs": organs, **tally.left(device), **rank(plantnet, florid, lang)}
 
 
 def rank(plantnet, florid, lang):
@@ -517,7 +524,7 @@ def merge_names(*lists):
 # Phones ask Wikimedia for the others. On a mobile network many people share one address,
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
 album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
-PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
+PHOTO_FOLDER = WORK / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
 
@@ -860,14 +867,22 @@ def species_info(name, lang):
 
 # --- The access code -------------------------------------------------------------
 
-class Lock:
-    """One shared code. A device that entered it gets a cookie that lasts a year.
+def today():
+    return int(time.time() // 86400)            # in UTC, when Pl@ntNet starts a new day too
 
-    Changing the code signs everybody out.
+
+class Lock:
+    """One shared code. A device that entered it gets a cookie of its own that lasts a year.
+
+    The cookie holds a number for the device and the day it signed in. It's signed with
+    the Pl@ntNet key too, so knowing the code isn't enough to make one. Changing the code
+    or the key signs everybody out.
     """
 
-    def __init__(self, code):
+    def __init__(self, code, secret=""):
         self.code = self.clean(code)
+        self.secret = hmac.new(self.code.encode(), ("tree-id devices " + secret).encode(), hashlib.sha256).digest()
+        # The one cookie that all devices shared until December 2026. It's swapped for a new one.
         self.token = hmac.new(self.code.encode(), b"tree-id session 1", hashlib.sha256).hexdigest()
         self.misses, self.guard = deque(), threading.Lock()
 
@@ -875,14 +890,32 @@ class Lock:
     def clean(code):
         return str(code).strip().casefold()     # phones like to add capitals
 
-    def open_for(self, cookie_header):
+    def sign(self, words):
+        return hmac.new(self.secret, words.encode(), hashlib.sha256).hexdigest()
+
+    def new_cookie(self):
+        words = "%s.%d" % (uuid.uuid4().hex, today())
+        return "treeid=%s.%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax" % (words, self.sign(words)) \
+            + ("; Secure" if SERVER_MODE else "")
+
+    def device(self, cookie_header):
+        """Returns (number of the device, day it signed in), or None if it isn't allowed in.
+        The number is empty when there's no code: then it's a PC with its own key."""
         if not self.code:
-            return True
+            return "", 0
         try:
             cookie = SimpleCookie(cookie_header or "").get("treeid")
         except CookieError:
-            return False
-        return bool(cookie) and hmac.compare_digest(cookie.value.encode(), self.token.encode())
+            return None
+        if not cookie:
+            return None
+        if hmac.compare_digest(cookie.value.encode(), self.token.encode()):
+            return "old", today()
+        words, _, signature = cookie.value.rpartition(".")
+        if not hmac.compare_digest(signature.encode(), self.sign(words).encode()):
+            return None
+        number, _, day = words.partition(".")
+        return number, int(day)
 
     def enter(self, code):
         """Returns the HTTP status: 200 right, 403 wrong, 429 too many wrong codes."""
@@ -898,6 +931,70 @@ class Lock:
             return 403
 
 
+class Enough(Exception):
+    """This device has asked too much today."""
+
+
+class Tally:
+    """Counts today's requests of each device. The numbers are also kept in the temporary
+    folder, so an update of the app doesn't forget them."""
+
+    def __init__(self, path=None):
+        self.path, self.guard = path, threading.Lock()
+        self.today = self.empty()
+        try:
+            kept = json.loads(path.read_text("utf-8"))
+            if kept.keys() == self.today.keys() and isinstance(kept["used"], dict):
+                self.today = kept
+        except (AttributeError, OSError, ValueError):
+            pass
+
+    @staticmethod
+    def empty():
+        return {"day": today(), "used": {}, "new": 0, "left": None}
+
+    @staticmethod
+    def is_new(device):
+        return today() - device[1] < NEW_DAYS
+
+    def turn(self):
+        if self.today["day"] != today():
+            self.today = self.empty()
+
+    def take(self, device):
+        """Counts one request. Returns None, or why Pl@ntNet can't be asked any more: "device"
+        or "new". Then FlorID still answers, but not without end either."""
+        if not device[0]:
+            return None
+        with self.guard:
+            self.turn()
+            used, shared = self.today["used"].get(device[0], 0), self.today["new"] if self.is_new(device) else 0
+            if max(used, shared) >= 2 * DEVICE_LIMIT:
+                raise Enough
+            self.today["used"][device[0]] = used + 1
+            self.today["new"] += self.is_new(device)
+            if max(used, shared) == DEVICE_LIMIT:
+                print("%s used all %d Pl@ntNet requests for today." % (
+                    "A device" if used == DEVICE_LIMIT else "The new devices together", DEVICE_LIMIT))
+            try:
+                if self.path:
+                    half = self.path.with_suffix(".new")
+                    half.write_text(json.dumps(self.today), "utf-8")
+                    half.replace(self.path)
+            except OSError:
+                pass
+        return "device" if used >= DEVICE_LIMIT else "new" if shared >= DEVICE_LIMIT else None
+
+    def left(self, device):
+        """What's left today: for everyone, as Pl@ntNet said last, and for this device."""
+        with self.guard:
+            self.turn()
+            used = max(self.today["used"].get(device[0], 0), self.today["new"] if self.is_new(device) else 0)
+            return {"left": self.today["left"], "mine": max(0, DEVICE_LIMIT - used) if device[0] else None,
+                    "limit": DEVICE_LIMIT}
+
+
+tally = Tally()
 lock = Lock("")
 CSP = ("default-src 'self'; img-src 'self' https: data: blob:; style-src 'unsafe-inline'; "
        "script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -932,14 +1029,16 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, value):
         self.send(status, json.dumps(value).encode(), "application/json")
 
-    def allowed(self):
-        return lock.open_for(self.headers.get("Cookie"))
+    def device(self):
+        return lock.device(self.headers.get("Cookie"))
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
+        device = self.device()
         if path == "/":
-            page = PAGE.replace("__VERSION__", version(OWN_FILE)) if self.allowed() else LOGIN
-            self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            page = PAGE.replace("__VERSION__", version(OWN_FILE)) if device else LOGIN
+            self.send(200, page.encode("utf-8"), "text/html; charset=utf-8",
+                      lock.new_cookie() if device and device[0] == "old" else None)
         elif path == "/icon.png":
             self.send(200, b64decode(ICON), "image/png")
         elif path == "/manifest.json":
@@ -947,10 +1046,10 @@ class Handler(BaseHTTPRequestHandler):
                                  "display": "standalone", "background_color": "#e9eee9",
                                  "theme_color": "#e9eee9",
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
-        elif not self.allowed():
+        elif not device:
             self.send_json(401, {"error": "login"})
         elif path == "/version":
-            self.send_json(200, {"version": version(OWN_FILE)})
+            self.send_json(200, {"version": version(OWN_FILE), **tally.left(device)})
         elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
             number, large = path[7:].partition("/")[::2]
             data = photo_file(number, 960 if large else 330)
@@ -991,7 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         if self.path == "/login":
             return self.login(length)
-        if not self.allowed():                  # before reading any photos
+        device = self.device()
+        if not device:                          # before reading any photos
             self.close_connection = True
             return self.send_json(401, {"error": "login"})
         if self.path not in ("/identify", "/recount"):
@@ -1004,7 +1104,10 @@ class Handler(BaseHTTPRequestHandler):
         if not busy.acquire(timeout=30):
             return self.send_json(503, {"error": "busy"})
         try:
-            result = (identify if self.path == "/identify" else recount)(json.loads(body))
+            data = json.loads(body)
+            result = identify(data, device) if self.path == "/identify" else recount(data)
+        except Enough:
+            return self.send_json(429, {"error": "enough"})
         except (ValueError, KeyError, TypeError) as err:
             print("Could not use a request or an answer: %r" % err)
             return self.send_json(400, {"error": "request"})
@@ -1025,8 +1128,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(429, {"error": "many"})
         if status == 403:
             return self.send_json(403, {"error": "wrong"})
-        cookie = "treeid=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax" % lock.token
-        self.send(200, b"{}", "application/json", cookie + ("; Secure" if SERVER_MODE else ""))
+        print("A new device signed in.")
+        self.send(200, b"{}", "application/json", lock.new_cookie())
 
     def log_message(self, *args):
         pass
@@ -1095,6 +1198,11 @@ def self_check():
     assert len(GUIDE) > 600 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
+    door, count = Lock("a code", "a key"), Tally()
+    device = door.device(door.new_cookie().split(";")[0])
+    assert device[1] == today() and not door.device("treeid=x.1.y") and not Lock("a code").device(door.new_cookie())
+    assert not any(count.take((n, today())) for n in ["a"] * 60 + ["b"] * 40) and count.take(("c", today())) == "new"
+    assert not any(count.take(("d", 0)) for _ in range(DEVICE_LIMIT)) and count.take(("d", 0)) == "device"
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)
     assert callable(serve) and callable(supervise)
     print("ok")
@@ -1220,8 +1328,8 @@ def supervise():
 
 def serve():
     """Runs on the server, behind Tailscale Funnel."""
-    global lock
-    lock = Lock(access_code())
+    global lock, tally
+    lock, tally = Lock(access_code(), str(settings["plantnet_key"]).strip()), Tally(WORK / "tree-id-today.json")
     if not str(settings["plantnet_key"]).strip():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
     threading.Thread(target=gather_photos, daemon=True).start()

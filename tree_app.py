@@ -77,7 +77,13 @@ settings = dict(DEFAULTS)
 busy = threading.BoundedSemaphore(4)        # identifications at the same time
 PHOTO_PAUSE = 1.0           # seconds between two pictures asked from Wikimedia
 RESULT = 3                  # goes up when saved results should be counted again
-quota = {"left": None}                      # Pl@ntNet identifications left today, for everyone
+WORK = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir()))
+
+# --- How much may each device ask? ----------------------------------------------
+# Pl@ntNet grants 500 identifications a day to the whole app.
+DEVICE_LIMIT = 100      # a day, for each device
+NEW_DAYS = 7            # a device counts as new this long. All new ones together share one
+                        # DEVICE_LIMIT, or a thief with the code could sign in again for more
 
 # --- How certain is a result? -------------------------------------------------
 # First values, set from few test photos. "Copy test results" in the app's settings
@@ -168,7 +174,7 @@ def ask_plantnet(images, organs, lang):
             "gbif": str((row.get("gbif") or {}).get("id") or "")})
     seen = [o.get("organ") for o in answer.get("predictedOrgans", [])]
     organs = [o for o in seen + organs if o and o != "auto"]
-    quota["left"] = answer.get("remainingIdentificationRequests")
+    tally.today["left"] = answer.get("remainingIdentificationRequests")
     return species, organs, None
 
 
@@ -325,7 +331,7 @@ def judge(p, f, trust):
     return "genus" if by_genus(trust)[genus] >= GENUS_SURE else "unsure"
 
 
-def identify(data):
+def identify(data, device=("", 0)):
     images = data["images"]
     if not isinstance(images, list) or not 1 <= len(images) <= 5:
         raise ValueError("Send 1 to 5 photos")
@@ -339,7 +345,8 @@ def identify(data):
         raise ValueError("Bad date")
     lang = language(data.get("lang"))
 
-    plantnet, organs, plantnet_error = ask_plantnet(images, organs, lang)
+    short = tally.take(device)              # then FlorID answers alone
+    plantnet, organs, plantnet_error = ([], [], short) if short else ask_plantnet(images, organs, lang)
     names = []
     for row in plantnet:
         genus, epithet, hybrid = split_name(row["name"])
@@ -347,7 +354,7 @@ def identify(data):
     florid, florid_error = ask_florid(images, names, place, date)
     pair_synonyms(plantnet, florid)
     return {"plantnet_error": plantnet_error, "florid_error": florid_error,
-            "organs": organs, "left": quota["left"], **rank(plantnet, florid, lang)}
+            "organs": organs, **tally.left(device), **rank(plantnet, florid, lang)}
 
 
 def rank(plantnet, florid, lang):
@@ -517,7 +524,7 @@ def merge_names(*lists):
 # Phones ask Wikimedia for the others. On a mobile network many people share one address,
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
 album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": ""}
-PHOTO_FOLDER = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir())) / "tree-id-photos"
+PHOTO_FOLDER = WORK / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
 
@@ -860,14 +867,22 @@ def species_info(name, lang):
 
 # --- The access code -------------------------------------------------------------
 
-class Lock:
-    """One shared code. A device that entered it gets a cookie that lasts a year.
+def today():
+    return int(time.time() // 86400)            # in UTC, when Pl@ntNet starts a new day too
 
-    Changing the code signs everybody out.
+
+class Lock:
+    """One shared code. A device that entered it gets a cookie of its own that lasts a year.
+
+    The cookie holds a number for the device and the day it signed in. It's signed with
+    the Pl@ntNet key too, so knowing the code isn't enough to make one. Changing the code
+    or the key signs everybody out.
     """
 
-    def __init__(self, code):
+    def __init__(self, code, secret=""):
         self.code = self.clean(code)
+        self.secret = hmac.new(self.code.encode(), ("tree-id devices " + secret).encode(), hashlib.sha256).digest()
+        # The one cookie that all devices shared until December 2026. It's swapped for a new one.
         self.token = hmac.new(self.code.encode(), b"tree-id session 1", hashlib.sha256).hexdigest()
         self.misses, self.guard = deque(), threading.Lock()
 
@@ -875,14 +890,32 @@ class Lock:
     def clean(code):
         return str(code).strip().casefold()     # phones like to add capitals
 
-    def open_for(self, cookie_header):
+    def sign(self, words):
+        return hmac.new(self.secret, words.encode(), hashlib.sha256).hexdigest()
+
+    def new_cookie(self):
+        words = "%s.%d" % (uuid.uuid4().hex, today())
+        return "treeid=%s.%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax" % (words, self.sign(words)) \
+            + ("; Secure" if SERVER_MODE else "")
+
+    def device(self, cookie_header):
+        """Returns (number of the device, day it signed in), or None if it isn't allowed in.
+        The number is empty when there's no code: then it's a PC with its own key."""
         if not self.code:
-            return True
+            return "", 0
         try:
             cookie = SimpleCookie(cookie_header or "").get("treeid")
         except CookieError:
-            return False
-        return bool(cookie) and hmac.compare_digest(cookie.value.encode(), self.token.encode())
+            return None
+        if not cookie:
+            return None
+        if hmac.compare_digest(cookie.value.encode(), self.token.encode()):
+            return "old", today()
+        words, _, signature = cookie.value.rpartition(".")
+        if not hmac.compare_digest(signature.encode(), self.sign(words).encode()):
+            return None
+        number, _, day = words.partition(".")
+        return number, int(day)
 
     def enter(self, code):
         """Returns the HTTP status: 200 right, 403 wrong, 429 too many wrong codes."""
@@ -898,6 +931,70 @@ class Lock:
             return 403
 
 
+class Enough(Exception):
+    """This device has asked too much today."""
+
+
+class Tally:
+    """Counts today's requests of each device. The numbers are also kept in the temporary
+    folder, so an update of the app doesn't forget them."""
+
+    def __init__(self, path=None):
+        self.path, self.guard = path, threading.Lock()
+        self.today = self.empty()
+        try:
+            kept = json.loads(path.read_text("utf-8"))
+            if kept.keys() == self.today.keys() and isinstance(kept["used"], dict):
+                self.today = kept
+        except (AttributeError, OSError, ValueError):
+            pass
+
+    @staticmethod
+    def empty():
+        return {"day": today(), "used": {}, "new": 0, "left": None}
+
+    @staticmethod
+    def is_new(device):
+        return today() - device[1] < NEW_DAYS
+
+    def turn(self):
+        if self.today["day"] != today():
+            self.today = self.empty()
+
+    def take(self, device):
+        """Counts one request. Returns None, or why Pl@ntNet can't be asked any more: "device"
+        or "new". Then FlorID still answers, but not without end either."""
+        if not device[0]:
+            return None
+        with self.guard:
+            self.turn()
+            used, shared = self.today["used"].get(device[0], 0), self.today["new"] if self.is_new(device) else 0
+            if max(used, shared) >= 2 * DEVICE_LIMIT:
+                raise Enough
+            self.today["used"][device[0]] = used + 1
+            self.today["new"] += self.is_new(device)
+            if max(used, shared) == DEVICE_LIMIT:
+                print("%s used all %d Pl@ntNet requests for today." % (
+                    "A device" if used == DEVICE_LIMIT else "The new devices together", DEVICE_LIMIT))
+            try:
+                if self.path:
+                    half = self.path.with_suffix(".new")
+                    half.write_text(json.dumps(self.today), "utf-8")
+                    half.replace(self.path)
+            except OSError:
+                pass
+        return "device" if used >= DEVICE_LIMIT else "new" if shared >= DEVICE_LIMIT else None
+
+    def left(self, device):
+        """What's left today: for everyone, as Pl@ntNet said last, and for this device."""
+        with self.guard:
+            self.turn()
+            used = max(self.today["used"].get(device[0], 0), self.today["new"] if self.is_new(device) else 0)
+            return {"left": self.today["left"], "mine": max(0, DEVICE_LIMIT - used) if device[0] else None,
+                    "limit": DEVICE_LIMIT}
+
+
+tally = Tally()
 lock = Lock("")
 CSP = ("default-src 'self'; img-src 'self' https: data: blob:; style-src 'unsafe-inline'; "
        "script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -932,14 +1029,16 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, value):
         self.send(status, json.dumps(value).encode(), "application/json")
 
-    def allowed(self):
-        return lock.open_for(self.headers.get("Cookie"))
+    def device(self):
+        return lock.device(self.headers.get("Cookie"))
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
+        device = self.device()
         if path == "/":
-            page = PAGE.replace("__VERSION__", version(OWN_FILE)) if self.allowed() else LOGIN
-            self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            page = PAGE.replace("__VERSION__", version(OWN_FILE)) if device else LOGIN
+            self.send(200, page.encode("utf-8"), "text/html; charset=utf-8",
+                      lock.new_cookie() if device and device[0] == "old" else None)
         elif path == "/icon.png":
             self.send(200, b64decode(ICON), "image/png")
         elif path == "/manifest.json":
@@ -947,10 +1046,10 @@ class Handler(BaseHTTPRequestHandler):
                                  "display": "standalone", "background_color": "#e9eee9",
                                  "theme_color": "#e9eee9",
                                  "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
-        elif not self.allowed():
+        elif not device:
             self.send_json(401, {"error": "login"})
         elif path == "/version":
-            self.send_json(200, {"version": version(OWN_FILE)})
+            self.send_json(200, {"version": version(OWN_FILE), **tally.left(device)})
         elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
             number, large = path[7:].partition("/")[::2]
             data = photo_file(number, 960 if large else 330)
@@ -991,7 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         if self.path == "/login":
             return self.login(length)
-        if not self.allowed():                  # before reading any photos
+        device = self.device()
+        if not device:                          # before reading any photos
             self.close_connection = True
             return self.send_json(401, {"error": "login"})
         if self.path not in ("/identify", "/recount"):
@@ -1004,7 +1104,10 @@ class Handler(BaseHTTPRequestHandler):
         if not busy.acquire(timeout=30):
             return self.send_json(503, {"error": "busy"})
         try:
-            result = (identify if self.path == "/identify" else recount)(json.loads(body))
+            data = json.loads(body)
+            result = identify(data, device) if self.path == "/identify" else recount(data)
+        except Enough:
+            return self.send_json(429, {"error": "enough"})
         except (ValueError, KeyError, TypeError) as err:
             print("Could not use a request or an answer: %r" % err)
             return self.send_json(400, {"error": "request"})
@@ -1025,8 +1128,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(429, {"error": "many"})
         if status == 403:
             return self.send_json(403, {"error": "wrong"})
-        cookie = "treeid=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax" % lock.token
-        self.send(200, b"{}", "application/json", cookie + ("; Secure" if SERVER_MODE else ""))
+        print("A new device signed in.")
+        self.send(200, b"{}", "application/json", lock.new_cookie())
 
     def log_message(self, *args):
         pass
@@ -1095,6 +1198,11 @@ def self_check():
     assert len(GUIDE) > 600 and all(len(e["en"]) == len(e["it"]) == len(e["files"]) == 4 for e in GUIDE.values())
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
+    door, count = Lock("a code", "a key"), Tally()
+    device = door.device(door.new_cookie().split(";")[0])
+    assert device[1] == today() and not door.device("treeid=x.1.y") and not Lock("a code").device(door.new_cookie())
+    assert not any(count.take((n, today())) for n in ["a"] * 60 + ["b"] * 40) and count.take(("c", today())) == "new"
+    assert not any(count.take(("d", 0)) for _ in range(DEVICE_LIMIT)) and count.take(("d", 0)) == "device"
     assert "/identify" in PAGE and "/login" in LOGIN and b64decode(ICON)
     assert callable(serve) and callable(supervise)
     print("ok")
@@ -1220,8 +1328,8 @@ def supervise():
 
 def serve():
     """Runs on the server, behind Tailscale Funnel."""
-    global lock
-    lock = Lock(access_code())
+    global lock, tally
+    lock, tally = Lock(access_code(), str(settings["plantnet_key"]).strip()), Tally(WORK / "tree-id-today.json")
     if not str(settings["plantnet_key"]).strip():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
     threading.Thread(target=gather_photos, daemon=True).start()
@@ -1637,7 +1745,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -1673,7 +1781,7 @@ en: {
   usual: "Usual choice for “How does it grow?”", scores: "Show what each service said", scores2: "The percentages from Pl@ntNet and FlorID",
   save: "Save to the library", save2: "Keeps your photos and results on this device", wipe: "Delete the whole library", wipesure: "Delete all saved trees and photos from this device?",
   delsure: "Delete this tree and its photos from the library?",
-  left: "Identifications left today", unknown: "Shown after a photo", version: "Version", device: "These choices apply to this device only.",
+  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", device: "These choices apply to this device only.",
   close: "Close", prev: "Previous photo", next: "Next photo", remove: n => "Remove photo " + n, cancel: "Cancel",
   preparing: "Preparing photos…", scanning: "Looking at your photo…", asking: "Pl@ntNet and FlorID are comparing it with thousands of plants", five: "Only 5 photos fit, so the rest were left out.",
   cantopen: "One photo can't be opened here. Save it as JPEG and try again.", cantshrink: "One photo could not be made small enough.",
@@ -1717,6 +1825,7 @@ en: {
   copy: "Copy test results", copy2: "The scores of your confirmed trees, without photos or places. They help to tune the app.", copied: "Copied.", notcopied: "Copying isn't possible in this browser.",
   errors: { certificate: "its certificate couldn't be checked", unreachable: "it couldn't be reached", unreadable: "it sent an unreadable answer",
     key: "it refused the key", limit: "too many requests, try again later", "no key": "there is no key in settings.json yet",
+    device: "this device has used its requests for today, more tomorrow", new: "the new devices have used the requests they share, more tomorrow", enough: "This device has used all its requests for today. Try again tomorrow.",
     "no plant": "it didn't recognise a plant in the photo", large: "The photos are too large together.",
     busy: "The app is busy. Try again in a minute.", request: "Something in the photos or answers couldn't be read." },
   httperror: n => "it answered with error " + n,
@@ -1733,7 +1842,7 @@ it: {
   usual: "Scelta abituale per «Come cresce?»", scores: "Mostra cosa ha detto ogni servizio", scores2: "Le percentuali di Pl@ntNet e FlorID",
   save: "Salva nella libreria", save2: "Conserva foto e risultati su questo dispositivo", wipe: "Elimina tutta la libreria", wipesure: "Eliminare da questo dispositivo tutti gli alberi e le foto salvati?",
   delsure: "Eliminare questo albero e le sue foto dalla libreria?",
-  left: "Riconoscimenti rimasti oggi", unknown: "Visibile dopo una foto", version: "Versione", device: "Queste scelte valgono solo per questo dispositivo.",
+  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", device: "Queste scelte valgono solo per questo dispositivo.",
   close: "Chiudi", prev: "Foto precedente", next: "Foto successiva", remove: n => "Togli la foto " + n, cancel: "Annulla",
   preparing: "Preparo le foto…", scanning: "Guardo la tua foto…", asking: "Pl@ntNet e FlorID la confrontano con migliaia di piante", five: "Ci stanno solo 5 foto, le altre sono state escluse.",
   cantopen: "Una foto non si apre qui. Salvala in JPEG e riprova.", cantshrink: "Non è stato possibile ridurre abbastanza una foto.",
@@ -1777,6 +1886,7 @@ it: {
   copy: "Copia i risultati di prova", copy2: "I punteggi degli alberi confermati, senza foto né luoghi. Servono a regolare l'app.", copied: "Copiato.", notcopied: "In questo browser non è possibile copiare.",
   errors: { certificate: "non è stato possibile verificare il suo certificato", unreachable: "non è raggiungibile", unreadable: "ha dato una risposta illeggibile",
     key: "ha rifiutato la chiave", limit: "troppe richieste, riprova più tardi", "no key": "manca la chiave in settings.json",
+    device: "questo dispositivo ha finito le richieste di oggi, le altre da domani", new: "i dispositivi nuovi hanno finito le richieste che condividono oggi, le altre da domani", enough: "Questo dispositivo ha finito tutte le richieste di oggi. Riprova domani.",
     "no plant": "non ha riconosciuto una pianta nella foto", large: "Le foto insieme sono troppo grandi.",
     busy: "L'app è occupata. Riprova tra un minuto.", request: "Qualcosa nelle foto o nelle risposte non si è potuto leggere." },
   httperror: n => "ha risposto con l'errore " + n,
@@ -1790,7 +1900,7 @@ const RESULT = 3;                  // saved results of an older kind are counted
 const SLOTS = ["tree", "leaf", "bark", "fruit"];
 const CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.700-2.500h6.600L17 8h3a1 1 0 0 1 1 1v9.500a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.600"/></svg>`;
 const $ = id => document.getElementById(id);
-let photos = [], position = null, busy = false, left = null;
+let photos = [], position = null, busy = false, left = {};      // left: today's requests, for everyone and for this device
 let current = null;                // the result on screen: { id, time, lang, result, own, photos, chosen, saved }
 
 const el = (tag, text, cls) => {
@@ -1972,7 +2082,7 @@ async function ask(entry) {
     if (reply.status === 401) return location.reload();        // the access code was changed
     const answer = await reply.json();
     if (!reply.ok) throw new Error(explain(answer.error));
-    if (answer.left != null) left = answer.left;
+    left = answer;
     if (!answer.trees.length) {
       const both = answer.plantnet_error && answer.florid_error;
       fail([T.none, both ? T.noneboth : T.nonetip, ...failures(answer)].join(" "));
@@ -2872,7 +2982,13 @@ function translate() {
   waiting("");
 }
 async function drawNumbers() {
-  $("left").textContent = left == null ? T.unknown : left;
+  const count = () => {
+    $("left").textContent = left.left == null ? T.unknown : left.left;
+    $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
+    $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
+  };
+  count();
+  fetch("/version", { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject()).then(r => { left = r; count(); }).catch(() => {});
   let finds = [];
   await updated;
   try { finds = await store.list(); } catch {}
