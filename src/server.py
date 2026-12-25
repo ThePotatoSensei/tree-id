@@ -552,7 +552,7 @@ def merge_names(*lists):
 # Phones ask Wikimedia for the others. On a mobile network many people share one address,
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
 album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": "",
-         "camellias": None}
+         "camellias": None, "tried": {}}
 PHOTO_FOLDER = KEEP / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
@@ -648,7 +648,8 @@ def gather_photos():
 
 def guide_photos():
     """What Commons says about the pictures of the guide. It's asked once a week, and the
-    answers are kept in the temporary folder, so a restart doesn't ask it all again."""
+    answers are kept, so a restart doesn't ask it all again. Pictures that a new version
+    brings are asked for at once."""
     wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
     wanted |= {number for files in flower_files() for number in files}
     notes, week = PHOTO_FOLDER / "about.json", 7 * 86400
@@ -662,8 +663,11 @@ def guide_photos():
             pass
     missing = wanted - album["photos"].keys()
     album["full"] = len(missing) <= len(wanted) * 0.03      # a few may be deleted one day
-    if time.time() - album["asked"] > (week if album["full"] else 100):
-        numbers = sorted(wanted if album["full"] else missing)
+    since, tried = time.time() - album["asked"], album["tried"]
+    fresh = [number for number in missing if not album["full"] or tried.get(number, 0) < 3]
+    if since > week or (fresh and (since > 100 or any(number not in tried for number in fresh))):
+        numbers = sorted(wanted if since > week else fresh)
+        tried.update({number: tried.get(number, 0) + 1 for number in numbers})
         with ThreadPoolExecutor(3) as pool:
             for found in pool.map(numbered_photos, [numbers[i:i + 50] for i in range(0, len(numbers), 50)]):
                 album["photos"].update(found)
