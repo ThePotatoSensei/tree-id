@@ -1160,9 +1160,9 @@ class Flowers:
         return names
 
     def ready(self):
-        """How many of them are here, and how many could be."""
+        """How many of them are here, how many could be, and how many varieties are still to be looked up."""
         names = self.wanted()
-        return [len(names.keys() & self.stored()), len(names)]
+        return [len(names.keys() & self.stored()), len(names), len(self.todo)]
 
     def collect(self):
         """Runs in the background after every start, and gets the first picture of every variety."""
@@ -1214,7 +1214,7 @@ class Flowers:
                 self.save(20 if len(self.known) < 3000 else 100)
             except (OSError, ValueError, KeyError, TypeError) as err:
                 self.failures += 1
-                self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 6 * 3600)
+                self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 3600)
                 print("No answer from the camellia register about %s: %s" % (name or key, err))
                 self.tries[key] = self.tries.get(key, 0) + 1
                 if not done and self.tries[key] < 3:
@@ -2273,7 +2273,7 @@ img.wait.peek:not(.broken) { opacity:1; color:transparent; animation:peek .25s s
 .thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,96px); justify-content:start; gap:6px; padding:6px 6px 0; }
 .thumbs button { position:relative; min-height:0; padding:0; border:0; border-radius:10px; aspect-ratio:1; max-height:96px; overflow:hidden; background:var(--empty); width:100%; }
 .thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
-.by { margin:0; padding:8px 14px 0; font-size:13px; color:var(--soft); } .by:empty { display:none; } .by a { color:inherit; }
+.by { margin:0; padding:8px 14px 0; font-size:13px; color:var(--soft); } .by:empty { display:none; } .by a { color:inherit; } .web { display:inline-flex; align-items:center; min-height:44px; padding:0 14px; color:var(--main); font-weight:600; text-decoration:none; }
 .thumbs span { position:absolute; left:0; right:0; bottom:0; padding:10px 2px 2px; background:linear-gradient(transparent,rgba(6,12,9,.82)); color:#fff; font-size:12px; font-weight:600; line-height:1.3; }
 .thumbs button[aria-pressed=true]::after { content:""; position:absolute; inset:0; border:3px solid var(--main); border-radius:10px; }
 .body { padding:16px 16px 20px; }
@@ -2532,7 +2532,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="serverflowers"></dt><dd id="serverflowers"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="serverflowers"></dt><dd id="serverflowers"></dd><dt data-t="tolook"></dt><dd id="tolook"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -2570,7 +2570,7 @@ en: {
   usual: "Usual choice for “How does it grow?”", scores: "Show what each service said", scores2: "The percentages from Pl@ntNet and FlorID",
   save: "Save to the library", save2: "Keeps your photos and results on this device", wipe: "Delete the whole library", wipesure: "Delete all saved trees and photos from this device?",
   delsure: "Delete this tree and its photos from the library?",
-  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", serverflowers: "Camellia photos on the server", serverpics: "Tree photos on the server", ondisk: "on disk", device: "These choices apply to this device only.",
+  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", serverflowers: "Camellia photos on the server", serverpics: "Tree photos on the server", ondisk: "on disk", tolook: "Camellias still to look up", device: "These choices apply to this device only.",
   close: "Close", prev: "Previous photo", next: "Next photo", remove: n => "Remove photo " + n, cancel: "Cancel",
   preparing: "Preparing photos…", scanning: "Looking at your photo…", asking: "Pl@ntNet and FlorID are comparing it with thousands of plants", five: "Only 5 photos fit, so the rest were left out.",
   cantopen: "One photo can't be opened here. Save it as JPEG and try again.", cantshrink: "One photo could not be made small enough.",
@@ -2614,7 +2614,7 @@ en: {
   camcount: n => n.toLocaleString("en") + (n === 1 ? " camellia" : " camellias"), camshowall: n => "Show all " + n.toLocaleString("en"), camguess: "Did you mean one of these?", camothers: "Known by another name", camwild: "Wild species", camwildone: "Wild species",
   camtall: "Height", camhigh: "Altitude", camhome: "Where it grows wild", camchildren: "Varieties that descend from it:", camabout: "About this species", camwildcredit: "Size, months and places mostly come from the Flora of China. The photos are from Wikimedia Commons and iNaturalist.",
   camplaces: { CN: "China", VN: "Vietnam", JP: "Japan", TW: "Taiwan", HK: "Hong Kong", KR: "Korea", LA: "Laos", MM: "Myanmar", TH: "Thailand", KH: "Cambodia", NP: "Nepal", BT: "Bhutan", IN: "north-east India" }, camwait: "The world register is still loading on the server. Try again in a few minutes.",
-  camdrawn: "Drawing, no photo found", camseek: "Looking for a photo…", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
+  camdrawn: "Drawing, no photo found", camseek: "Looking for a photo…", camlater: "Drawing, its photo hasn't been looked up yet", camweb: "Search the web for photos \u203a", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
   camlands: {},
   campetals: "Petals", camgrowth: "Growth", camgrows: { u: "upright", s: "spreading", o: "open", c: "compact", d: "dense", b: "bushy", p: "drooping", v: "vigorous", l: "slow", r: "fast", m: "medium fast", w: "low", t: "tall" }, camleaves: "Leaves", camleaves2: "Variegated", camstrong: "Known for", camhardy: "hardiness", camsun: "standing sun",
   camstory: "Origin and family", camby: "Raised by", camparents: "Parents", camseed: "Seedling of", camsport: "Sport of", camsports: "Its sports", camfirst: "First flowered", cammean: "The name means", camprizes: "Awards", camkin: "Its family in this list:",
@@ -2667,7 +2667,7 @@ it: {
   usual: "Scelta abituale per «Come cresce?»", scores: "Mostra cosa ha detto ogni servizio", scores2: "Le percentuali di Pl@ntNet e FlorID",
   save: "Salva nella libreria", save2: "Conserva foto e risultati su questo dispositivo", wipe: "Elimina tutta la libreria", wipesure: "Eliminare da questo dispositivo tutti gli alberi e le foto salvati?",
   delsure: "Eliminare questo albero e le sue foto dalla libreria?",
-  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", serverflowers: "Foto di camelie sul server", serverpics: "Foto di alberi sul server", ondisk: "su disco", device: "Queste scelte valgono solo per questo dispositivo.",
+  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", serverflowers: "Foto di camelie sul server", serverpics: "Foto di alberi sul server", ondisk: "su disco", tolook: "Camelie ancora da cercare", device: "Queste scelte valgono solo per questo dispositivo.",
   close: "Chiudi", prev: "Foto precedente", next: "Foto successiva", remove: n => "Togli la foto " + n, cancel: "Annulla",
   preparing: "Preparo le foto…", scanning: "Guardo la tua foto…", asking: "Pl@ntNet e FlorID la confrontano con migliaia di piante", five: "Ci stanno solo 5 foto, le altre sono state escluse.",
   cantopen: "Una foto non si apre qui. Salvala in JPEG e riprova.", cantshrink: "Non è stato possibile ridurre abbastanza una foto.",
@@ -2711,7 +2711,7 @@ it: {
   camcount: n => n.toLocaleString("it") + (n === 1 ? " camelia" : " camelie"), camshowall: n => "Mostra tutte le " + n.toLocaleString("it"), camguess: "Forse cercavi una di queste?", camothers: "Conosciute con un altro nome", camwild: "Specie selvatiche", camwildone: "Specie selvatica",
   camtall: "Altezza", camhigh: "Altitudine", camhome: "Dove cresce selvatica", camchildren: "Varietà che discendono da lei:", camabout: "Questa specie", camwildcredit: "Misure, mesi e luoghi vengono in gran parte dalla Flora of China. Le foto sono di Wikimedia Commons e iNaturalist.",
   camplaces: { CN: "Cina", VN: "Vietnam", JP: "Giappone", TW: "Taiwan", HK: "Hong Kong", KR: "Corea", LA: "Laos", MM: "Birmania", TH: "Thailandia", KH: "Cambogia", NP: "Nepal", BT: "Bhutan", IN: "India nord-orientale" }, camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
-  camdrawn: "Disegno, nessuna foto trovata", camseek: "Cerco una foto…", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
+  camdrawn: "Disegno, nessuna foto trovata", camseek: "Cerco una foto…", camlater: "Disegno, la foto non è ancora stata cercata", camweb: "Cerca foto sul web \u203a", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
   camlands: { USA: "Stati Uniti", Japan: "Giappone", Italy: "Italia", China: "Cina", UK: "Regno Unito", France: "Francia", "New Zealand": "Nuova Zelanda", Belgium: "Belgio", Portugal: "Portogallo", Germany: "Germania", Spain: "Spagna", Netherlands: "Paesi Bassi", Europe: "Europa", Russia: "Russia", Ireland: "Irlanda", Switzerland: "Svizzera", "South Africa": "Sudafrica" },
   campetals: "Petali", camgrowth: "Crescita", camgrows: { u: "eretta", s: "espansa", o: "aperta", c: "compatta", d: "fitta", b: "cespugliosa", p: "ricadente", v: "vigorosa", l: "lenta", r: "veloce", m: "media", w: "bassa", t: "alta" }, camleaves: "Foglie", camleaves2: "Variegate", camstrong: "Resiste bene", camhardy: "al freddo", camsun: "al sole",
   camstory: "Origini e famiglia", camby: "Ottenuta da", camparents: "Genitori", camseed: "Nata da seme di", camsport: "Mutazione di", camsports: "Le sue mutazioni", camfirst: "Prima fioritura", cammean: "Il nome significa (in inglese)", camprizes: "Premi", camkin: "La sua famiglia in questa lista:",
@@ -3851,7 +3851,7 @@ async function drawCamellia() {
     img.alt = c.name;
     hero.replaceChildren(img);
     hero.disabled = !photo;
-    if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
+    if (!photo) hero.append(el("span", seeking ? T.camseek : c.soon ? T.camlater : T.camdrawn, "tag"));
     hero.onclick = () => { view(c.name, c.photos); turn(at); };
     sign(n);
     row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
@@ -3891,7 +3891,11 @@ async function drawCamellia() {
     });
   }
   paint(0);
-  media.append(hero, row, by);
+  // Many photos on the web may not be copied, but they can be looked at there.
+  const web = el("a", T.camweb, "web");
+  web.href = "https://www.google.com/search?udm=2&q=" + encodeURIComponent(c.wild ? '"' + c.name + '"' : "Camellia '" + c.name.replace(/ \(.*\)$/, "") + "'");
+  web.target = "_blank"; web.rel = "noopener noreferrer";
+  media.append(hero, row, by, web);
   const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid", latin = el("p", null, "latin");
   const fillLatin = () => { latin.textContent = c.wild ? T.camwildone : (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""); };
   fillLatin();
@@ -4655,7 +4659,8 @@ async function drawNumbers() {
     $("left").textContent = left.left == null ? T.unknown : left.left;
     $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
     $("serverpics").textContent = left.all ? T.outof(left.ready, left.all) + (left.lasting ? ", " + T.ondisk : "") : "";
-    $("serverflowers").textContent = left.flowers ? T.outof(...left.flowers) : "";
+    $("serverflowers").textContent = left.flowers ? T.outof(left.flowers[0], left.flowers[1]) : "";
+    $("tolook").textContent = left.flowers ? left.flowers[2].toLocaleString(prefs.lang) : "";
     $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
   };
   count();
@@ -7028,7 +7033,7 @@ drupifera|vietnamensis, gauchowensis|w|6–7.5|5–8|12-1||2–8|100–700|CN: G
 oleifera||w|4–6|5–7|12-1||1–5|500–1800|CN; LA; MM; VN|The main source of camellia oil, which is used for cooking in China. It's also one of the hardiest camellias, so breeders use it for varieties that stand more frost.|La fonte principale dell'olio di camelia, che in Cina si usa in cucina. È anche una delle camelie più resistenti al freddo, e i vivaisti la usano per ottenere varietà che reggono più gelo.|91386304.jpeg:by-nc:MP Zhou;248218641.jpg:by-nc:Stargazer;173685150.jpeg:0~:葉子;94337816.jpeg:by-nc~:MP Zhou
 kissii|kissi|w|2–3|5–8|11-12|y|1.5–5|300–2000|CN: Guangdong, Guangxi, Hainan, Yunnan; NP; BT; IN; MM; TH; LA; KH; VN|One of the most widespread wild camellias, from Nepal to Vietnam, with small scented flowers.|Una delle camelie selvatiche più diffuse, dal Nepal al Vietnam, con piccoli fiori profumati.|91921122;48370643.jpeg:by-nc-sa:James Ojascastro;12728876.jpg:by-nc:jennyshi
 brevistyla|tenuiflora, puniceiflora|w|1.5–2.5|5–7|10-12||1–3.5|200–1100|CN; TW|In Taiwan the oil from its small seeds is prized for cooking.|A Taiwan l'olio dei suoi piccoli semi è molto apprezzato in cucina.|168024418.jpg:by-nc:Han-Ting Liu;205032932.jpeg:by-nc:山羌;595486618.jpg:by-nc:Xing-Xing Tang
-transnokoensis|lutchuensis, Mount Noko camellia|w|3–4||2-3|y|2.5–4||TW|A slender upright shrub with clusters of small scented flowers that open from pink buds, and copper young leaves. It has the Award of Garden Merit of the British Royal Horticultural Society. Botanists now count it as C. lutchuensis.|Un arbusto snello ed eretto, con grappoli di piccoli fiori profumati che si aprono da boccioli rosa e foglie giovani color rame. Ha il premio Award of Garden Merit della Royal Horticultural Society britannica. I botanici oggi la considerano C. lutchuensis.|91908473;67246343~;65127568~
+transnokoensis|lutchuensis, Mount Noko camellia|w|3–4||2-3|y|2.5–4||TW|A slender upright shrub with clusters of small scented flowers that open from pink buds, and copper young leaves. It has the Award of Garden Merit of the British Royal Horticultural Society. Botanists now count it as C. lutchuensis.|Un arbusto snello ed eretto, con grappoli di piccoli fiori profumati che si aprono da boccioli rosa e foglie giovani color rame. Ha il premio Award of Garden Merit della Royal Horticultural Society britannica. I botanici oggi la considerano C. lutchuensis.|91908473;60342101.jpeg:by-nc:山羌;32528918.jpeg:by:Lyu yi-chi;258665834.jpg:by-nc:Shipher Wu;307632968.jpg:by-nc:jm Wu;67246343~
 minutiflora|lutchuensis var. minutiflora|w|||1-2|y|||CN: Guangxi; HK|Tiny flowers, white with some pink, along arching branches. Botanists count it as a variety of C. lutchuensis.|Fiori minuscoli, bianchi con un po' di rosa, lungo rami arcuati. I botanici la considerano una varietà di C. lutchuensis.|265936469.jpeg:by-nc:龙栩川;157319745;623941942.jpg:by-nc:blackdogto
 nitidissima|chrysantha, petelotii|y|5–6|10–14|11-2||1.5–5|100–900|CN: Guangxi; VN|The name under which the golden camellia is usually sold. Botanists now count it as C. petelotii.|Il nome con cui si vende di solito la camelia dorata. I botanici oggi la considerano C. petelotii.|91925537;61492703.jpeg:by-nc:manassas;61492694.jpeg:by-nc:manassas
 formosensis||w|||||||TW|The wild tea of Taiwan's mountain forests.|Il tè selvatico delle foreste di montagna di Taiwan.|28421449.jpeg:0:葉子;176637643.jpeg:by-nc:lecanorchis;28421461.jpeg:0~:葉子

@@ -122,7 +122,7 @@ img.wait.peek:not(.broken) { opacity:1; color:transparent; animation:peek .25s s
 .thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,96px); justify-content:start; gap:6px; padding:6px 6px 0; }
 .thumbs button { position:relative; min-height:0; padding:0; border:0; border-radius:10px; aspect-ratio:1; max-height:96px; overflow:hidden; background:var(--empty); width:100%; }
 .thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
-.by { margin:0; padding:8px 14px 0; font-size:13px; color:var(--soft); } .by:empty { display:none; } .by a { color:inherit; }
+.by { margin:0; padding:8px 14px 0; font-size:13px; color:var(--soft); } .by:empty { display:none; } .by a { color:inherit; } .web { display:inline-flex; align-items:center; min-height:44px; padding:0 14px; color:var(--main); font-weight:600; text-decoration:none; }
 .thumbs span { position:absolute; left:0; right:0; bottom:0; padding:10px 2px 2px; background:linear-gradient(transparent,rgba(6,12,9,.82)); color:#fff; font-size:12px; font-weight:600; line-height:1.3; }
 .thumbs button[aria-pressed=true]::after { content:""; position:absolute; inset:0; border:3px solid var(--main); border-radius:10px; }
 .body { padding:16px 16px 20px; }
@@ -381,7 +381,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="serverflowers"></dt><dd id="serverflowers"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="serverflowers"></dt><dd id="serverflowers"></dd><dt data-t="tolook"></dt><dd id="tolook"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -1604,7 +1604,8 @@ async function drawNumbers() {
     $("left").textContent = left.left == null ? T.unknown : left.left;
     $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
     $("serverpics").textContent = left.all ? T.outof(left.ready, left.all) + (left.lasting ? ", " + T.ondisk : "") : "";
-    $("serverflowers").textContent = left.flowers ? T.outof(...left.flowers) : "";
+    $("serverflowers").textContent = left.flowers ? T.outof(left.flowers[0], left.flowers[1]) : "";
+    $("tolook").textContent = left.flowers ? left.flowers[2].toLocaleString(prefs.lang) : "";
     $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
   };
   count();

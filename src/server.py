@@ -1160,9 +1160,9 @@ class Flowers:
         return names
 
     def ready(self):
-        """How many of them are here, and how many could be."""
+        """How many of them are here, how many could be, and how many varieties are still to be looked up."""
         names = self.wanted()
-        return [len(names.keys() & self.stored()), len(names)]
+        return [len(names.keys() & self.stored()), len(names), len(self.todo)]
 
     def collect(self):
         """Runs in the background after every start, and gets the first picture of every variety."""
@@ -1214,7 +1214,7 @@ class Flowers:
                 self.save(20 if len(self.known) < 3000 else 100)
             except (OSError, ValueError, KeyError, TypeError) as err:
                 self.failures += 1
-                self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 6 * 3600)
+                self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 3600)
                 print("No answer from the camellia register about %s: %s" % (name or key, err))
                 self.tries[key] = self.tries.get(key, 0) + 1
                 if not done and self.tries[key] < 3:

@@ -307,7 +307,7 @@ async function drawCamellia() {
     img.alt = c.name;
     hero.replaceChildren(img);
     hero.disabled = !photo;
-    if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
+    if (!photo) hero.append(el("span", seeking ? T.camseek : c.soon ? T.camlater : T.camdrawn, "tag"));
     hero.onclick = () => { view(c.name, c.photos); turn(at); };
     sign(n);
     row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
@@ -347,7 +347,11 @@ async function drawCamellia() {
     });
   }
   paint(0);
-  media.append(hero, row, by);
+  // Many photos on the web may not be copied, but they can be looked at there.
+  const web = el("a", T.camweb, "web");
+  web.href = "https://www.google.com/search?udm=2&q=" + encodeURIComponent(c.wild ? '"' + c.name + '"' : "Camellia '" + c.name.replace(/ \(.*\)$/, "") + "'");
+  web.target = "_blank"; web.rel = "noopener noreferrer";
+  media.append(hero, row, by, web);
   const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid", latin = el("p", null, "latin");
   const fillLatin = () => { latin.textContent = c.wild ? T.camwildone : (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""); };
   fillLatin();
