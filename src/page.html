@@ -378,7 +378,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -1598,6 +1598,7 @@ async function drawNumbers() {
   const count = () => {
     $("left").textContent = left.left == null ? T.unknown : left.left;
     $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
+    $("serverpics").textContent = left.all ? T.outof(left.ready, left.all) + (left.lasting ? ", " + T.ondisk : "") : "";
     $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
   };
   count();

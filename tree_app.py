@@ -89,6 +89,24 @@ PHOTO_PAUSE = 1.0           # seconds between two pictures asked from Wikimedia
 RESULT = 3                  # goes up when saved results should be counted again
 WORK = Path(os.environ.get("TREE_ID_WORK") or ("/dev/shm" if SERVER_MODE else tempfile.gettempdir()))
 
+
+def lasting_folder():
+    """Where pictures and lists are kept: in /data if the server gives the app such a folder, and
+    then they are still there after a restart. Otherwise in the temporary folder, which is small."""
+    folder = Path(os.environ.get("TREE_ID_KEEP") or "/data")
+    if SERVER_MODE and folder.is_dir():
+        try:
+            test = folder / ("test.%s" % uuid.uuid4().hex[:8])
+            test.write_bytes(b"ok")
+            test.unlink()
+            return folder
+        except OSError as err:
+            print("The folder %s can't be used: %s" % (folder, err))
+    return WORK
+
+
+KEEP = lasting_folder()
+
 # --- How much may each device ask? ----------------------------------------------
 # Pl@ntNet grants 500 identifications a day to the whole app.
 DEVICE_LIMIT = 100      # a day, for each device
@@ -535,7 +553,7 @@ def merge_names(*lists):
 # so Wikimedia often refuses a phone: then this program fetches that picture for it.
 album = {"photos": {}, "seen": {}, "asked": 0.0, "full": False, "lock": threading.Lock(), "guide": b"[]", "mark": "",
          "camellias": None}
-PHOTO_FOLDER = WORK / "tree-id-photos"
+PHOTO_FOLDER = KEEP / "tree-id-photos"
 KEEP_FREE = 12_000_000          # that folder is small in a container, and updates need room there too
 fetching = threading.BoundedSemaphore(4)
 
@@ -549,7 +567,11 @@ def first_photos(slot):
 def main_photos():
     """The first picture of every tree and camellia, for the lists. The most useful ones come first."""
     camellias = [entry["files"][0] for entry in CAMELLIAS if entry["files"]]
-    return [*first_photos("leaf"), *camellias, *first_photos("tree"), *first_photos("fruit"), *first_photos("bark")]
+    main = [*first_photos("leaf"), *camellias, *first_photos("tree"), *first_photos("fruit"), *first_photos("bark")]
+    if KEEP != WORK:                # on a disk there's room for the others too
+        main += [n for entry in GUIDE.values() for files in entry["files"].values() for n in files[1:]]
+        main += [n for entry in CAMELLIAS for n in entry["files"][1:]]
+    return list(dict.fromkeys(main))
 
 
 def photo_file(wanted, width=330, tries=2):
@@ -658,8 +680,8 @@ def guide_answer():
                 sets = {}
                 for slot, numbers in entry["files"].items():
                     sets[slot] = [dict(photos[n]) for n in numbers if n in photos]
-                    if sets[slot] and numbers[0] in photos:
-                        sets[slot][0]["small"] = "/photo/" + numbers[0]
+                    for photo in sets[slot] if KEEP != WORK else sets[slot][:1] if numbers[:1] and numbers[0] in photos else []:
+                        photo["small"] = "/photo/" + photo["id"]
                 guide.append({**{k: v for k, v in entry.items() if k != "files"}, "key": key, "photos": sets})
             plain = json.dumps(guide, ensure_ascii=False, separators=(",", ":")).encode()
             album["guide"], album["mark"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
@@ -691,8 +713,8 @@ def camellia_answer():
             rows = []
             for entry in CAMELLIAS:
                 found = [dict(photos[n]) for n in entry["files"] if n in photos]
-                if found and entry["files"][0] in photos:
-                    found[0]["small"] = "/photo/" + entry["files"][0]
+                for photo in found if KEEP != WORK else found[:1] if found and entry["files"][0] in photos else []:
+                    photo["small"] = "/photo/" + photo["id"]
                 rows.append({**{k: v for k, v in entry.items() if v and k != "files"}, "photos": found})
             plain = json.dumps(rows + register.more(), ensure_ascii=False, separators=(",", ":")).encode()
             album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
@@ -742,7 +764,7 @@ class Register:
 
     def load(self):
         """Runs in the background after every start."""
-        kept = WORK / "tree-id-camellias.gz"
+        kept = KEEP / "tree-id-camellias.gz"
         for wait in (0, 60, 600, 3600, 6 * 3600):
             time.sleep(wait)
             try:
@@ -774,7 +796,7 @@ class Register:
         packed = gzip.compress(json.dumps([table(texts[0], self.COLUMNS), table(texts[1], ("Synonym", "CultivarEpithet"))],
                                           ensure_ascii=False).encode(), 6)
         try:
-            if shutil.disk_usage(WORK).free > KEEP_FREE / 2 + len(packed):     # the pictures leave room
+            if shutil.disk_usage(KEEP).free > KEEP_FREE / 2 + len(packed):     # the pictures leave room
                 half = path.with_suffix(".new")
                 half.write_bytes(packed)
                 half.replace(path)
@@ -908,7 +930,7 @@ class Flowers:
 
     def recall(self):
         try:
-            kept = json.loads((WORK / "tree-id-flowers.json").read_text("utf-8"))
+            kept = json.loads((KEEP / "tree-id-flowers.json").read_text("utf-8"))
             self.known, self.large = kept["known"], kept["large"]
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -946,10 +968,10 @@ class Flowers:
         if self.new < enough:
             return
         self.new = 0
-        path = WORK / "tree-id-flowers.json"
+        path = KEEP / "tree-id-flowers.json"
         kept = json.dumps({"known": self.known, "large": self.large}, ensure_ascii=False, separators=(",", ":")).encode()
         try:
-            if shutil.disk_usage(WORK).free > KEEP_FREE / 2 + len(kept):
+            if shutil.disk_usage(KEEP).free > KEEP_FREE / 2 + len(kept):
                 half = path.with_suffix(".new")
                 half.write_bytes(kept)
                 half.replace(path)
@@ -1384,7 +1406,9 @@ class Handler(BaseHTTPRequestHandler):
         elif not device:
             self.send_json(401, {"error": "login"})
         elif path == "/version":
-            self.send_json(200, {"version": version(OWN_FILE), **tally.left(device)})
+            ready = sum(1 for _ in PHOTO_FOLDER.glob("*.jpg")) if PHOTO_FOLDER.is_dir() else 0
+            self.send_json(200, {"version": version(OWN_FILE), **tally.left(device),
+                                 "ready": ready, "all": len(main_photos()), "lasting": KEEP != WORK})
         elif re.fullmatch(r"/photo/\d{1,12}(/960)?", path):
             number, large = path[7:].partition("/")[::2]
             data = photo_file(number, 960 if large else 330)
@@ -1698,12 +1722,13 @@ def supervise():
 def serve():
     """Runs on the server, behind Tailscale Funnel."""
     global lock, tally
-    lock, tally = Lock(access_code(), str(settings["plantnet_key"]).strip()), Tally(WORK / "tree-id-today.json")
+    lock, tally = Lock(access_code(), str(settings["plantnet_key"]).strip()), Tally(KEEP / "tree-id-today.json")
     if not str(settings["plantnet_key"]).strip():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
     threading.Thread(target=flowers.run, daemon=True).start()
+    print("Pictures and lists are kept in %s%s" % (KEEP, ", also after a restart." if KEEP != WORK else " until the next restart."))
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
 
@@ -2165,7 +2190,7 @@ dialog .foot a { color:#fff; font-size:14px; text-align:center; overflow-wrap:an
     <div id="copybox" hidden><button id="copy" class="wide" data-t="copy"></button><p class="soft" style="margin-top:8px" data-t="copy2"></p></div>
   </section>
   <section class="panel">
-    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
+    <dl class="numbers"><dt data-t="mineleft"></dt><dd id="mineleft"></dd><dt data-t="left"></dt><dd id="left"></dd><dt data-t="library"></dt><dd id="saved"></dd><dt data-t="serverpics"></dt><dd id="serverpics"></dd><dt data-t="version"></dt><dd>__VERSION__</dd></dl>
     <button id="wipe" class="wide danger" data-t="wipe" hidden></button>
     <p class="soft" style="margin-top:16px" data-t="device"></p>
   </section>
@@ -2203,7 +2228,7 @@ en: {
   usual: "Usual choice for “How does it grow?”", scores: "Show what each service said", scores2: "The percentages from Pl@ntNet and FlorID",
   save: "Save to the library", save2: "Keeps your photos and results on this device", wipe: "Delete the whole library", wipesure: "Delete all saved trees and photos from this device?",
   delsure: "Delete this tree and its photos from the library?",
-  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", device: "These choices apply to this device only.",
+  left: "Left today for everyone", mineleft: "Left today on this device", unknown: "Shown after a photo", version: "Version", serverpics: "Pictures saved on the server", ondisk: "on disk", device: "These choices apply to this device only.",
   close: "Close", prev: "Previous photo", next: "Next photo", remove: n => "Remove photo " + n, cancel: "Cancel",
   preparing: "Preparing photos…", scanning: "Looking at your photo…", asking: "Pl@ntNet and FlorID are comparing it with thousands of plants", five: "Only 5 photos fit, so the rest were left out.",
   cantopen: "One photo can't be opened here. Save it as JPEG and try again.", cantshrink: "One photo could not be made small enough.",
@@ -2296,7 +2321,7 @@ it: {
   usual: "Scelta abituale per «Come cresce?»", scores: "Mostra cosa ha detto ogni servizio", scores2: "Le percentuali di Pl@ntNet e FlorID",
   save: "Salva nella libreria", save2: "Conserva foto e risultati su questo dispositivo", wipe: "Elimina tutta la libreria", wipesure: "Eliminare da questo dispositivo tutti gli alberi e le foto salvati?",
   delsure: "Eliminare questo albero e le sue foto dalla libreria?",
-  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", device: "Queste scelte valgono solo per questo dispositivo.",
+  left: "Rimasti oggi per tutti", mineleft: "Rimasti oggi su questo dispositivo", unknown: "Visibile dopo una foto", version: "Versione", serverpics: "Foto salvate sul server", ondisk: "su disco", device: "Queste scelte valgono solo per questo dispositivo.",
   close: "Chiudi", prev: "Foto precedente", next: "Foto successiva", remove: n => "Togli la foto " + n, cancel: "Annulla",
   preparing: "Preparo le foto…", scanning: "Guardo la tua foto…", asking: "Pl@ntNet e FlorID la confrontano con migliaia di piante", five: "Ci stanno solo 5 foto, le altre sono state escluse.",
   cantopen: "Una foto non si apre qui. Salvala in JPEG e riprova.", cantshrink: "Non è stato possibile ridurre abbastanza una foto.",
@@ -4197,6 +4222,7 @@ async function drawNumbers() {
   const count = () => {
     $("left").textContent = left.left == null ? T.unknown : left.left;
     $("mineleft").textContent = left.mine == null ? "" : T.outof(left.mine, left.limit);
+    $("serverpics").textContent = left.all ? T.outof(left.ready, left.all) + (left.lasting ? ", " + T.ondisk : "") : "";
     $("mineleft").hidden = $("mineleft").previousElementSibling.hidden = left.mine == null;      // no limit on your own PC
   };
   count();

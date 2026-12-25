@@ -63,13 +63,14 @@ Each service counts by how much it recognised in the photo, so one that saw near
 can't pull down the other.
 
 The server fetches the main pictures of the guide from Wikimedia once, slowly, and keeps a
-temporary copy as far as there's room, about 50 MB in a container. It also fetches the others for a phone that Wikimedia refuses, which is common
+copy of them. With the `/data` folder of the Compose file they stay there after a restart, roughly 150 MB in all, along
+with the register and the places of its photographs. Without it, the copy is temporary, only as big as the container's memory allows. It also fetches the others for a phone that Wikimedia refuses, which is common
 on mobile networks.
 
 Photographs of camellias without a free picture come straight from the website of the
 International Camellia Register, with the photographer's name and a link. They belong to the people who
 took them, so they are neither in this repository nor copied by the server, which only looks up where they are: one visit
-every 5.5 seconds, as the register's robots.txt asks. After a restart of the container that takes about three hours, but those on someone's screen come first. This is meant
+every 5.5 seconds, as the register's robots.txt asks. That takes about three hours the first time, but those on someone's screen come first. This is meant
 for private use; ask the register before you use its photographs in any other way.
 
 The library, the playlists and the quiz progress stay on each device.

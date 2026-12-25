@@ -4,7 +4,7 @@
 #   1. TS_AUTHKEY    a one-off auth key from the Tailscale admin console
 #   2. ACCESS_CODE   the code your family types in, at least 10 characters
 #                    (letters, numbers and hyphens only)
-#   3. /mnt/POOL/tree-id    the folder on your server (it appears twice)
+#   3. /mnt/POOL/tree-id    the folder on your server (it appears three times)
 #
 # Only this app is published. No port is opened on the server itself.
 
@@ -40,6 +40,7 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - /mnt/POOL/tree-id/app:/app:ro
+      - /mnt/POOL/tree-id/data:/data      # pictures and lists stay here after a restart
     read_only: true
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE]
