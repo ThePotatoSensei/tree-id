@@ -62,6 +62,9 @@ REGISTER_URL = os.environ.get("TREE_ID_REGISTER_URL") or (
     "https://zenodo.org/api/records/4305197/files/%s%%20(tsv%%20for%%20bak)-"
     "The_Dataset_of_Camellia_Cultivar_Names_in_the_World.tsv/content")
 REGISTER_MD5 = {"Cultivars": "8ecc906de69edf30bb78e5ef2f66b44b", "Synonyms": "470227f162814571f3274934242b9388"}
+# The register's own website shows photographs. Its robots.txt asks for 5 seconds between visits.
+FLOWERS_URL = os.environ.get("TREE_ID_FLOWERS_URL") or "https://camellia.iflora.cn"
+FLOWERS_PAUSE = float(os.environ.get("TREE_ID_FLOWERS_PAUSE") or 5.5)
 AGENT = "TreeID/1.0 (https://github.com/ThePotatoSensei/tree-id; a family's tree identifier)"
 
 UPDATE_URL = os.environ.get("TREE_ID_UPDATE_URL") or (
@@ -674,8 +677,10 @@ def camellia_answer():
     with album["lock"]:
         photos = guide_photos()
         if not album["camellias"]:
-            rows = [{**{k: v for k, v in entry.items() if v and k != "files"},
-                     "photos": [photos[n] for n in entry["files"] if n in photos]} for entry in CAMELLIAS]
+            soon = {key for key, _ in tuple(flowers.todo)}
+            rows = [{**{k: v for k, v in entry.items() if v and k != "files"}, **({"soon": 1} if entry["id"] in soon else {}),
+                     "photos": [photos[n] for n in entry["files"] if n in photos] or flowers.photos(entry["id"])}
+                    for entry in CAMELLIAS]
             plain = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
             album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
         return album["camellias"]
@@ -756,7 +761,8 @@ class Register:
             pass
 
     def entry(self, place, also=""):
-        return {**{k: v for k, v in zip(self.FIELDS, self.rows[place]) if v}, **({"also": also} if also else {})}
+        found = {"also": also, "photos": flowers.photos(self.rows[place][0])}
+        return {k: v for k, v in [*zip(self.FIELDS, self.rows[place]), *found.items()] if v}
 
     def find(self, words, limit=40):
         """The closest names first: the same one, then those that start like it."""
@@ -772,6 +778,146 @@ class Register:
 
 
 register = Register()
+
+
+# --- The register's photographs ----------------------------------------------------
+# Most varieties have no free picture, but the register's website shows photographs of them.
+# Those belong to the people who took them, so no copy is made: this program only looks up
+# where they are. The page shows them from there, with the name and a link.
+
+class Flowers:
+    ADDRESS = r"https://file\d*\.iflora\.cn/Upload/[\w/-]+\.(?:jpe?g|png)"
+    SCAN = re.compile(r"^book\b|^\d{4}_|journal|iconograph|catalogue|yearbook|\b1[5-8]\d\d\b", re.I)
+    KEEP = 60 * 86400           # seconds until a variety is looked up again
+
+    def __init__(self):
+        self.known, self.large = {}, {}     # variety -> [when, photographs]; photograph -> its large version
+        self.todo, self.tries = deque(), {}
+        self.urgent, self.bell = {}, threading.Condition()
+        self.rest, self.failures, self.new = 0.0, 0, 0
+
+    @classmethod
+    def read(cls, answer, most=4):
+        """The best photographs of a variety, as [number, address, by]. The one that the register
+        chose comes first, then those of other people. Pages of old books only if there's nothing else."""
+        rows = []
+        for row in answer["data"]:
+            by = " ".join(html.unescape(str(row.get("CopyRight") or "")).split())
+            if row.get("IsPublic", True) and re.fullmatch(cls.ADDRESS, str(row["ImageUrl"]), re.I) \
+                    and re.fullmatch(r"[0-9a-f-]{36}", str(row["Id"])):
+                poor = 2 if cls.SCAN.search(by) else int(not by or (row.get("ImageWidth") or 999) < 350)
+                rows.append((poor, not row.get("IsDefaultPhoto"), [row["Id"], row["ImageUrl"], by]))
+        rows.sort(key=lambda row: row[:2])
+        if any(row[0] < 2 for row in rows):
+            rows = [row for row in rows if row[0] < 2]
+        best, people = [], set()
+        for again in (False, True):
+            for _, _, photo in rows:
+                if photo not in best and (again or photo[2] not in people):
+                    best.append(photo)
+                    people.add(photo[2])
+        return best[:most]
+
+    def photos(self, variety):
+        """What the page needs to show them."""
+        found = []
+        for number, address, by in self.known.get(variety, (0, []))[1]:
+            by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
+            large = self.large.get(number)
+            found.append({"small": address, "register": number, "credit": by, "page": FLOWERS_URL + "/Photos/Detail?id=" + number,
+                          **({"medium": large, "large": large} if large else {})})
+        return found
+
+    def visit(self, path, **query):
+        request = urllib.request.Request(FLOWERS_URL + path + "?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote),
+                                         headers={"User-Agent": AGENT})
+        with urllib.request.urlopen(request, timeout=20, context=TLS) as reply:
+            return reply.read(3_000_000).decode("utf-8", "replace")
+
+    def work(self, kind, key, name):
+        if kind == "list":
+            answer = json.loads(self.visit("/Cutivars/SearchPhotosList", latin=name, page=1))
+            self.known[key] = [int(time.time()), self.read(answer)]
+            album["camellias"] = None
+        else:
+            shown = re.search(r'og:image"\s+content="(%s)"' % self.ADDRESS, self.visit("/Photos/Detail", id=key), re.I)
+            self.large[key] = shown[1] if shown else ""
+
+    def step(self):
+        """Makes one visit. A person who waits goes before the round through all varieties."""
+        with self.bell:
+            if not self.urgent and (not self.todo or time.monotonic() < self.rest):
+                self.save(1)
+                self.bell.wait(60)
+            if self.urgent:
+                (kind, key), (name, done) = next(iter(self.urgent.items()))
+            elif self.todo and time.monotonic() >= self.rest:
+                kind, (key, name), done = "list", self.todo.popleft(), None
+            else:
+                return
+        if key not in (self.known if kind == "list" else self.large):
+            try:
+                self.work(kind, key, name)
+                self.failures = 0
+                self.new += 1
+                self.save(20)
+            except (OSError, ValueError, KeyError, TypeError) as err:
+                self.failures += 1
+                self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 6 * 3600)
+                print("No answer from the camellia register about %s: %s" % (name or key, err))
+                self.tries[key] = self.tries.get(key, 0) + 1
+                if not done and self.tries[key] < 3:
+                    self.todo.append((key, name))
+            time.sleep(FLOWERS_PAUSE)
+        if done:
+            with self.bell:
+                self.urgent.pop((kind, key), None)
+            done.set()
+
+    def ask(self, kind, key, name="", wait=30):
+        """For a variety that someone is looking at."""
+        with self.bell:
+            if time.monotonic() < self.rest or len(self.urgent) > 20:
+                return
+            done = self.urgent.setdefault((kind, key), (name, threading.Event()))[1]
+            self.bell.notify()
+        done.wait(wait)
+
+    def recall(self):
+        try:
+            kept = json.loads((WORK / "tree-id-flowers.json").read_text("utf-8"))
+            self.known, self.large = kept["known"], kept["large"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        old = time.time() - self.KEEP
+        self.known = {key: value for key, value in self.known.items() if value[0] > old}
+        entries = sorted((entry for entry in CAMELLIAS if not entry["files"]), key=lambda entry: not entry["park"])
+        self.todo = deque((entry["id"], entry["name"]) for entry in entries if entry["id"] not in self.known)
+
+    def save(self, enough):
+        if self.new < enough:
+            return
+        self.new = 0
+        path = WORK / "tree-id-flowers.json"
+        kept = json.dumps({"known": self.known, "large": self.large}, ensure_ascii=False, separators=(",", ":")).encode()
+        try:
+            if shutil.disk_usage(WORK).free > KEEP_FREE / 2 + len(kept):
+                half = path.with_suffix(".new")
+                half.write_bytes(kept)
+                half.replace(path)
+        except OSError:
+            pass
+
+    def run(self):
+        """Runs in the background after every start."""
+        self.recall()
+        print("Photographs of camellias: %d varieties known, %d to look up." % (len(self.known), len(self.todo)))
+        while True:
+            self.step()
+
+
+flowers = Flowers()
+
 
 
 # --- Pictures and text about a species ----------------------------------------
@@ -1209,6 +1355,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ready": bool(register.rows), **({} if place is None else register.entry(place))})
             else:
                 self.send_json(200, register.find(query.get("q", [""])[0][:60]))
+        elif path == "/flowers":
+            query = urllib.parse.parse_qs(query)
+            self.send_flowers(query.get("id", [""])[0], query.get("large", [""])[0])
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -1221,6 +1370,23 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(502, {"error": "pictures"})
         else:
             self.send(404, b"Not found", "text/plain")
+
+    def send_flowers(self, number, large):
+        """The register's photographs of a variety. "large" is the place of one that's shown big."""
+        place = register.places.get(number)
+        name = next((entry["name"] for entry in CAMELLIAS if entry["id"] == number), "") or (
+            register.rows[place][1] if place is not None else "")
+        if not name:
+            return self.send_json(404, {"error": "request"})
+        if number not in flowers.known:
+            flowers.ask("list", number, name)
+        photos = flowers.photos(number)
+        if large in ("0", "1", "2", "3") and int(large) < len(photos):
+            key = photos[int(large)]["register"]
+            if key not in flowers.large:
+                flowers.ask("photo", key)
+            photos = flowers.photos(number)
+        self.send_json(200, {"photos": photos, "known": number in flowers.known})
 
     def do_POST(self):
         # Requiring JSON stops other websites from using this program and your key.
@@ -1344,6 +1510,10 @@ def self_check():
     book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno",
               "Synonym\tCultivarEpithet\nLe\u00f3n's\tT\u014djitsu-no-yuki")
     assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"]
+    photo = lambda n, by, first=False: {"Id": "%036d" % n, "ImageUrl": "https://file1.iflora.cn/Upload/2021/1/20/T/a-%d.JPG" % n,
+                                       "CopyRight": by, "IsDefaultPhoto": first}
+    best = Flowers.read({"data": [photo(1, "Book: 2007_X", True), photo(2, "Ren&#233; Y"), photo(3, "Ren&#233; Y"), photo(4, "Z")]})
+    assert [int(row[0]) for row in best] == [2, 4, 3] and best[0][2] == "Ren\u00e9 Y"
     assert find_height("A large tree growing to 25–40 metres tall with a trunk up to 2 m in diameter.") == [25, 40]
     door, count = Lock("a code", "a key"), Tally()
     device = door.device(door.new_cookie().split(";")[0])
@@ -1481,6 +1651,7 @@ def serve():
         print("No Pl@ntNet key: copy settings.json from your PC next to tree_app.py.")
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
+    threading.Thread(target=flowers.run, daemon=True).start()
     print("Tree ID is running, protected by the access code.")
     Server(("0.0.0.0", 8000), Handler).serve_forever()
 
@@ -1504,6 +1675,7 @@ def main():
         print('  "%s" -m pip install truststore' % sys.executable)
     threading.Thread(target=gather_photos, daemon=True).start()
     threading.Thread(target=register.load, daemon=True).start()
+    threading.Thread(target=flowers.run, daemon=True).start()
     print("\nTree ID is running. Ctrl+C stops it.")
     print("  On this PC:            http://localhost:%d" % port)
     if phone:
@@ -1684,6 +1856,7 @@ img.wait { opacity:0; }          /* no broken picture while it loads or is tried
 .thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,96px); justify-content:start; gap:6px; padding:6px 6px 0; }
 .thumbs button { position:relative; min-height:0; padding:0; border:0; border-radius:10px; aspect-ratio:1; max-height:96px; overflow:hidden; background:var(--empty); width:100%; }
 .thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
+.by { margin:0; padding:8px 14px 0; font-size:13px; color:var(--soft); } .by:empty { display:none; } .by a { color:inherit; }
 .thumbs span { position:absolute; left:0; right:0; bottom:0; padding:10px 2px 2px; background:linear-gradient(transparent,rgba(6,12,9,.82)); color:#fff; font-size:12px; font-weight:600; line-height:1.3; }
 .thumbs button[aria-pressed=true]::after { content:""; position:absolute; inset:0; border:3px solid var(--main); border-radius:10px; }
 .body { padding:16px 16px 20px; }
@@ -1983,7 +2156,7 @@ en: {
   safari: "Tip: add this page to your Home Screen. Safari may delete the library if you don't open the page for a week.",
   guide2: (all, n) => all + " trees and large shrubs, from Swiss woods to the tropics. Found so far: " + n + ".", search: "Search a name", all: "All", swiss: "In Switzerland", med: "Mediterranean", world: "Rest of the world", broad: "Leafy", conifer: "Conifers", palm: "Palms and the like", native: "Native", small: "Small, up to 8 m", poisonous: "Poisonous", found: "Found",
   cam: "Camellias", camcard: "Hundreds of varieties, by colour and flower form", camhint: "Search a camellia", camkinds: "Camellia varieties", camwhich: "Which variety is it? See the camellias",
-  cam2: n => n + " varieties: those with a free photo, and those in the Camellia Park of Locarno. The search also finds all others in the world register.",
+  cam2: n => n + " varieties, most of them in the Camellia Park of Locarno. The search also finds all others in the world register.",
   camcolors: { w: "White", l: "Light pink", p: "Pink", r: "Red", d: "Dark red", y: "Yellow", v: "Purple" }, camtints: { w: "white", l: "light pink", p: "pink", r: "red", d: "dark red", y: "yellow", v: "purple" },
   campatterns: { s: c => c ? ", striped with " + c : ", striped", e: c => c ? ", edged with " + c : ", with a coloured edge", b: c => c ? ", blotched with " + c : ", blotched" },
   camforms: { 1: "Single", s: "Semi-double", a: "Anemone", p: "Peony", r: "Rose form", f: "Formal double", d: "Double" },
@@ -1991,8 +2164,8 @@ en: {
   camsizes: { m: "Miniature, under 6 cm", s: "Small, 6–7.5 cm", M: "Medium, 7.5–10 cm", L: "Large, 10–12.5 cm", V: "Very large, over 12.5 cm" }, camseasons: { e: "early", m: "mid-season", l: "late" }, camrange: (a, b) => a + " to " + b,
   camcolor: "Colour", camform: "Flower form", camsize: "Flower size", camseason: "Flowering", camscent2: "Scented", yes: "Yes", camspecies: "Species", camsince: "First published", camland: "Country", camsee: "Where to see it", camsee2: "Camellia Park, Locarno", camstate: "State", camgone: "Believed extinct",
   camhybrid: "Hybrid", camgroup: g => g + " group", camhybridof: s => "Hybrid of " + s, camunknown: "No description", camall: "All colours", camanyform: "All forms", camany: "All", campark: "In Locarno", camphoto: "With a photo", camtwo: "Two colours", camscent: "Scented",
-  camcount: n => n + (n === 1 ? " variety" : " varieties"), camshowall: "Remove the filters", camregister: "In the world register", camregister2: n => "Other matches among all " + n + " varieties, without photos.", cammany: n => "Showing the closest of " + n + ". Type more letters.", camwait: "The world register is still loading on the server. Try again in a few minutes.",
-  camdrawn: "Drawing, there's no free photo", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
+  camcount: n => n + (n === 1 ? " variety" : " varieties"), camshowall: "Remove the filters", camregister: "In the world register", camregister2: n => "Other matches among all " + n + " varieties. Open one to look for its photos.", cammany: n => "Showing the closest of " + n + ". Type more letters.", camwait: "The world register is still loading on the server. Try again in a few minutes.",
+  camdrawn: "Drawing, no photo found", camseek: "Looking for a photo…", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
   camlands: {},
   quiz: "Quiz", start: "Start", quiz1: "Look at a picture and guess the tree.", known: (n, all) => "You know " + n + " of " + all + " trees.", streak: n => "Best streak: " + n + ".",
   showme: "What do you want to see?", which: "Which trees?", kind: "How do you answer?", level: "How similar are the choices?", choices: "How many choices?", length: "How many questions?", naming: "Which names?", time: "Time for each question",
@@ -2056,7 +2229,7 @@ it: {
   safari: "Consiglio: aggiungi questa pagina alla schermata Home. Safari può cancellare la libreria se non apri la pagina per una settimana.",
   guide2: (all, n) => all + " alberi e grandi arbusti, dai boschi svizzeri ai tropici. Trovati finora: " + n + ".", search: "Cerca un nome", all: "Tutti", swiss: "In Svizzera", med: "Mediterraneo", world: "Resto del mondo", broad: "Latifoglie", conifer: "Conifere", palm: "Palme e simili", native: "Autoctoni", small: "Piccoli, fino a 8 m", poisonous: "Velenosi", found: "Trovati",
   cam: "Camelie", camcard: "Centinaia di varietà, per colore e forma del fiore", camhint: "Cerca una camelia", camkinds: "Varietà di camelia", camwhich: "Quale varietà è? Guarda le camelie",
-  cam2: n => n + " varietà: quelle con una foto libera e quelle del Parco delle Camelie di Locarno. La ricerca trova anche tutte le altre del registro mondiale.",
+  cam2: n => n + " varietà, quasi tutte nel Parco delle Camelie di Locarno. La ricerca trova anche tutte le altre del registro mondiale.",
   camcolors: { w: "Bianca", l: "Rosa chiaro", p: "Rosa", r: "Rossa", d: "Rosso scuro", y: "Gialla", v: "Viola" }, camtints: { w: "bianco", l: "rosa chiaro", p: "rosa", r: "rosso", d: "rosso scuro", y: "giallo", v: "viola" },
   campatterns: { s: c => c ? ", striata di " + c : ", striata", e: c => c ? ", bordata di " + c : ", con il bordo colorato", b: c => c ? ", macchiata di " + c : ", macchiata" },
   camforms: { 1: "Semplice", s: "Semidoppia", a: "Ad anemone", p: "A peonia", r: "Doppia a rosa", f: "Doppia perfetta", d: "Doppia" },
@@ -2064,8 +2237,8 @@ it: {
   camsizes: { m: "Mini, sotto 6 cm", s: "Piccolo, 6–7,5 cm", M: "Medio, 7,5–10 cm", L: "Grande, 10–12,5 cm", V: "Molto grande, oltre 12,5 cm" }, camseasons: { e: "precoce", m: "intermedia", l: "tardiva" }, camrange: (a, b) => "da " + a + " a " + b,
   camcolor: "Colore", camform: "Forma del fiore", camsize: "Fiore", camseason: "Fioritura", camscent2: "Profumata", yes: "Sì", camspecies: "Specie", camsince: "Prima pubblicazione", camland: "Paese", camsee: "Dove vederla", camsee2: "Parco delle Camelie, Locarno", camstate: "Stato", camgone: "Forse estinta",
   camhybrid: "Ibrido", camgroup: g => "Gruppo " + g, camhybridof: s => "Ibrido di " + s, camunknown: "Nessuna descrizione", camall: "Tutti i colori", camanyform: "Tutte le forme", camany: "Tutte", campark: "A Locarno", camphoto: "Con foto", camtwo: "Due colori", camscent: "Profumate",
-  camcount: n => n + " varietà", camshowall: "Togli i filtri", camregister: "Nel registro mondiale", camregister2: n => "Altri risultati fra tutte le " + n + " varietà, senza foto.", cammany: n => "Ecco le più vicine su " + n + ". Scrivi più lettere.", camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
-  camdrawn: "Disegno, non c'è una foto libera", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
+  camcount: n => n + " varietà", camshowall: "Togli i filtri", camregister: "Nel registro mondiale", camregister2: n => "Altri risultati fra tutte le " + n + " varietà. Aprine una per cercarne le foto.", cammany: n => "Ecco le più vicine su " + n + ". Scrivi più lettere.", camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
+  camdrawn: "Disegno, nessuna foto trovata", camseek: "Cerco una foto…", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
   camlands: { USA: "Stati Uniti", Japan: "Giappone", Italy: "Italia", China: "Cina", UK: "Regno Unito", France: "Francia", "New Zealand": "Nuova Zelanda", Belgium: "Belgio", Portugal: "Portogallo", Germany: "Germania", Spain: "Spagna", Netherlands: "Paesi Bassi", Europe: "Europa", Russia: "Russia", Ireland: "Irlanda", Switzerland: "Svizzera", "South Africa": "Sudafrica" },
   quiz: "Quiz", start: "Inizia", quiz1: "Guarda una foto e indovina l'albero.", known: (n, all) => "Conosci " + n + " alberi su " + all + ".", streak: n => "Serie migliore: " + n + ".",
   showme: "Cosa vuoi vedere?", which: "Quali alberi?", kind: "Come vuoi rispondere?", level: "Quanto si somigliano le risposte?", choices: "Quante risposte?", length: "Quante domande?", naming: "Quali nomi?", time: "Tempo per ogni domanda",
@@ -2867,6 +3040,32 @@ function loadCamellias() {
     for (const c of list) CAM.set(c.id, c);
   }).catch(() => { camLoad = null; });
 }
+// Right after a restart the server is still looking up where the register's photographs are.
+// The list then fills up by itself, about ten a minute.
+setInterval(async () => {
+  if (shown !== "camellias" || document.hidden || ![...CAM.values()].some(c => c.soon)) return;
+  try {
+    const reply = await fetch("/camellias");
+    if (!reply.ok) return;
+    for (const c of await reply.json()) {
+      const old = CAM.get(c.id);
+      if (!old) continue;
+      old.soon = c.soon;
+      if (c.photos.length && !old.photos.length) old.photos = c.photos;
+    }
+    for (const b of document.querySelectorAll("#camgrid .find")) if (b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+  } catch {}
+}, 60000);
+// Looks up the photographs of one variety, and the large version of the one that is shown.
+async function askPhotos(c, large) {
+  try {
+    const reply = await fetch("/flowers?id=" + encodeURIComponent(c.id) + (large == null ? "" : "&large=" + large));
+    if (!reply.ok) return;
+    const { photos, known } = await reply.json();
+    if (known) c.soon = 0;
+    photos.forEach((p, n) => { if (c.photos[n]) Object.assign(c.photos[n], p); else c.photos.push(p); });
+  } catch {}
+}
 
 // Reads colour, form, size and season out of the register's English descriptions.
 const COLORS = "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p".split("|").map(x => x.split(":"));
@@ -2910,9 +3109,9 @@ function readFacts(text, name) {
   return { color: colors[0], second: pattern && colors[1], pattern, form, size, season: season && [...new Set(when(season[1]) + when(season[2]))].join(""), scent: scent ? "y" : "" };
 }
 // A line of the register becomes a variety like those that come with the app.
-const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: [], text: r.text || "" };
+const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: r.photos || [], text: r.text || "", wide: 1 };
 
-// Draws a flower of that colour and form, for varieties without a free picture.
+// Draws a flower of that colour and form, for varieties without a picture.
 const PAINT = { w: ["#fffaf0", "#d9cfb8"], l: ["#f9cdd8", "#e096ab"], p: ["#ec7f9f", "#c24a70"], r: ["#d62f3f", "#97121f"], d: ["#87182a", "#4f0814"], y: ["#f6e283", "#cdb040"], v: ["#b06bb5", "#7b3a83"], "": ["#e6e2da", "#b9b3a6"] };
 const drawings = new Map();
 function drawFlower(c) {
@@ -2948,13 +3147,14 @@ const speciesText = from => !from || from === "hybrid" ? T.camhybrid : /^[A-Z]/.
 function camPicture(c, big) {
   const img = el("img");
   img.alt = "";
+  if (!big) img.loading = "lazy";
   if (c.photos.length) load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
   else { img.src = drawFlower(c); img.className = "drawn"; }
   return img;
 }
 function camTile(c) {
   const b = button(null, "find", () => { flower = c; go("camellia"); }), img = camPicture(c);
-  img.loading = "lazy";
+  b.camellia = c;
   b.append(img, el("span", c.name, "n"), el("span", upper([T.camcolors[c.color], T.camforms[c.form]].filter(Boolean).join(", ").toLowerCase()) || T.camunknown, "d"));
   return b;
 }
@@ -3024,18 +3224,43 @@ async function drawCamellias() {
 async function drawCamellia() {
   const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
   top.append(button("\u2039 " + T.back, "quiet", () => history.back()));
-  const hero = button(null, "hero"), row = el("div", null, "thumbs"), show = n => {
-    const img = camPicture({ ...c, photos: c.photos.slice(n, n + 1) }, true);
+  const hero = button(null, "hero"), row = el("div", null, "thumbs"), by = el("p", null, "by");
+  let at = 0, seeking = false;
+  const show = n => {
+    at = n;
+    const photo = c.photos[n], img = camPicture({ ...c, photos: photo ? [photo] : [] }, true);
     img.alt = c.name;
     hero.replaceChildren(img);
-    if (!c.photos.length) { hero.append(el("span", T.camdrawn, "tag")); hero.disabled = true; }
-    hero.onclick = () => { view(c.name, c.photos); turn(n); };
+    hero.disabled = !photo;
+    if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
+    hero.onclick = () => { view(c.name, c.photos); turn(at); };
+    by.replaceChildren();
+    if (photo && photo.register) {
+      const link = el("a", T.photo + (photo.credit ? photo.credit + ", " : "") + "International Camellia Register");
+      link.href = photo.page; link.target = "_blank"; link.rel = "noopener";
+      by.append(link);
+      if (!photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
+    }
     row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
   };
-  row.append(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
-  row.hidden = c.photos.length < 2;
-  show(0);
-  media.append(hero, row);
+  // The large version replaces the small one once it has arrived.
+  const sharpen = photo => {
+    const big = new Image();
+    big.referrerPolicy = "no-referrer";
+    big.onload = () => { const img = hero.querySelector("img"); if (flower === c && c.photos[at] === photo && img) { img.turn = null; img.src = photo.medium; } if ($("viewer").open && gallery[index] === photo) load($("vimg"), photo, "large"); };
+    big.src = photo.medium;
+  };
+  const fill = () => {
+    row.replaceChildren(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
+    row.hidden = c.photos.length < 2;
+    show(0);
+  };
+  if (!c.photos.length && (c.soon || c.wide)) {
+    seeking = true;
+    askPhotos(c).then(() => { seeking = false; c.wide = 0; if (flower === c) fill(); });
+  }
+  fill();
+  media.append(hero, row, by);
   const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
   words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
   if (c.also) words.append(el("p", T.also + c.also, "soft"));
@@ -3064,7 +3289,7 @@ async function drawCamellia() {
     body.append(el("h3", T.camnear), r, button(T.camnearall(near.length + 1), "wide", () => { Object.assign(camFilter, { color: c.color, form: c.form, more: "" }); camWords = ""; places.camellias = 0; go("camellias"); }));
   }
   const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
-  link.href = "https://camellia.iflora.cn/"; link.target = "_blank"; link.rel = "noopener";
+  link.href = "https://camellia.iflora.cn/Cutivars/Detail?latin=" + encodeURIComponent(c.name); link.target = "_blank"; link.rel = "noopener";
   credit.append(T.camcredit, link, ", CC BY 4.0.");
   body.append(credit);
   card.append(media, body);
@@ -3073,9 +3298,9 @@ async function drawCamellia() {
   if (flower !== c) return;
   box.replaceChildren(top, deckbox);
   // What was published about it, in English.
-  const fill = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
-  if (c.text != null) return fill(c.text);
-  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) c.text = r.text || ""; fill(c.text); } } catch {}
+  const tell = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
+  if (c.text != null) return tell(c.text);
+  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) c.text = r.text || ""; tell(c.text); } } catch {}
 }
 $("camsearch").oninput = () => { camWords = $("camsearch").value; drawCamellias(); };
 $("camsearch").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
@@ -3330,6 +3555,10 @@ function turn(step) {
   index = (index + step + gallery.length) % gallery.length;
   const p = gallery[index];
   load($("vimg"), p, "large");
+  if (p.register && !p.large && !p.asked && flower && flower.photos === gallery) {
+    p.asked = true;
+    askPhotos(flower, index).then(() => { if (p.large && $("viewer").open && gallery[index] === p) load($("vimg"), p, "large"); });
+  }
   $("vimg").alt = $("vtitle").textContent;
   $("vcredit").textContent = p.credit ? T.photo + p.credit : "";
   if (/^https:/.test(p.page || "")) $("vcredit").href = p.page; else $("vcredit").removeAttribute("href");

@@ -121,6 +121,7 @@ img.wait { opacity:0; }          /* no broken picture while it loads or is tried
 .thumbs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,96px); justify-content:start; gap:6px; padding:6px 6px 0; }
 .thumbs button { position:relative; min-height:0; padding:0; border:0; border-radius:10px; aspect-ratio:1; max-height:96px; overflow:hidden; background:var(--empty); width:100%; }
 .thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
+.by { margin:0; padding:8px 14px 0; font-size:13px; color:var(--soft); } .by:empty { display:none; } .by a { color:inherit; }
 .thumbs span { position:absolute; left:0; right:0; bottom:0; padding:10px 2px 2px; background:linear-gradient(transparent,rgba(6,12,9,.82)); color:#fff; font-size:12px; font-weight:600; line-height:1.3; }
 .thumbs button[aria-pressed=true]::after { content:""; position:absolute; inset:0; border:3px solid var(--main); border-radius:10px; }
 .body { padding:16px 16px 20px; }
@@ -1396,6 +1397,10 @@ function turn(step) {
   index = (index + step + gallery.length) % gallery.length;
   const p = gallery[index];
   load($("vimg"), p, "large");
+  if (p.register && !p.large && !p.asked && flower && flower.photos === gallery) {
+    p.asked = true;
+    askPhotos(flower, index).then(() => { if (p.large && $("viewer").open && gallery[index] === p) load($("vimg"), p, "large"); });
+  }
   $("vimg").alt = $("vtitle").textContent;
   $("vcredit").textContent = p.credit ? T.photo + p.credit : "";
   if (/^https:/.test(p.page || "")) $("vcredit").href = p.page; else $("vcredit").removeAttribute("href");

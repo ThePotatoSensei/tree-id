@@ -62,7 +62,15 @@ can't pull down the other.
 
 The server fetches the main pictures of the guide from Wikimedia once, slowly, and keeps a
 temporary copy as far as there's room, about 50 MB in a container. It also fetches the others for a phone that Wikimedia refuses, which is common
-on mobile networks. The library and the quiz progress stay on each device.
+on mobile networks.
+
+Photographs of camellias without a free picture come straight from the website of the
+International Camellia Register, with the photographer's name and a link. They belong to the people who
+took them, so they are neither in this repository nor copied by the server, which only looks up where they are: one visit
+every 5.5 seconds, as the register's robots.txt asks. After a restart of the container that takes about an hour. This is meant
+for private use; ask the register before you use its photographs in any other way.
+
+The library and the quiz progress stay on each device.
 
 ## Credits
 
@@ -73,7 +81,7 @@ on mobile networks. The library and the quiz progress stay on each device.
 - Camellias: Wang Y. et al. 2020, [The Dataset of Camellia Cultivar Names in the World](https://doi.org/10.5281/zenodo.4305197),
   CC BY 4.0, from the [International Camellia Register](https://camellia.iflora.cn/). The server downloads it once.
   Colour, form and size are read out of its descriptions by the app. Which varieties grow in Locarno comes
-  from the leaflet of its Camellia Park
+  from the leaflet of its Camellia Park. Photographs shown from the register's website belong to the people named under them
 - Pictures from Pl@ntNet and Wikimedia Commons, descriptions from Wikipedia, names
   from GBIF
 

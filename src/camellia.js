@@ -8,6 +8,32 @@ function loadCamellias() {
     for (const c of list) CAM.set(c.id, c);
   }).catch(() => { camLoad = null; });
 }
+// Right after a restart the server is still looking up where the register's photographs are.
+// The list then fills up by itself, about ten a minute.
+setInterval(async () => {
+  if (shown !== "camellias" || document.hidden || ![...CAM.values()].some(c => c.soon)) return;
+  try {
+    const reply = await fetch("/camellias");
+    if (!reply.ok) return;
+    for (const c of await reply.json()) {
+      const old = CAM.get(c.id);
+      if (!old) continue;
+      old.soon = c.soon;
+      if (c.photos.length && !old.photos.length) old.photos = c.photos;
+    }
+    for (const b of document.querySelectorAll("#camgrid .find")) if (b.camellia.photos.length && b.querySelector(".drawn")) b.querySelector("img").replaceWith(camPicture(b.camellia));
+  } catch {}
+}, 60000);
+// Looks up the photographs of one variety, and the large version of the one that is shown.
+async function askPhotos(c, large) {
+  try {
+    const reply = await fetch("/flowers?id=" + encodeURIComponent(c.id) + (large == null ? "" : "&large=" + large));
+    if (!reply.ok) return;
+    const { photos, known } = await reply.json();
+    if (known) c.soon = 0;
+    photos.forEach((p, n) => { if (c.photos[n]) Object.assign(c.photos[n], p); else c.photos.push(p); });
+  } catch {}
+}
 
 // Reads colour, form, size and season out of the register's English descriptions.
 const COLORS = "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p".split("|").map(x => x.split(":"));
@@ -51,9 +77,9 @@ function readFacts(text, name) {
   return { color: colors[0], second: pattern && colors[1], pattern, form, size, season: season && [...new Set(when(season[1]) + when(season[2]))].join(""), scent: scent ? "y" : "" };
 }
 // A line of the register becomes a variety like those that come with the app.
-const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: [], text: r.text || "" };
+const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: r.photos || [], text: r.text || "", wide: 1 };
 
-// Draws a flower of that colour and form, for varieties without a free picture.
+// Draws a flower of that colour and form, for varieties without a picture.
 const PAINT = { w: ["#fffaf0", "#d9cfb8"], l: ["#f9cdd8", "#e096ab"], p: ["#ec7f9f", "#c24a70"], r: ["#d62f3f", "#97121f"], d: ["#87182a", "#4f0814"], y: ["#f6e283", "#cdb040"], v: ["#b06bb5", "#7b3a83"], "": ["#e6e2da", "#b9b3a6"] };
 const drawings = new Map();
 function drawFlower(c) {
@@ -89,13 +115,14 @@ const speciesText = from => !from || from === "hybrid" ? T.camhybrid : /^[A-Z]/.
 function camPicture(c, big) {
   const img = el("img");
   img.alt = "";
+  if (!big) img.loading = "lazy";
   if (c.photos.length) load(img, c.photos[0], big ? "medium" : "small", () => { img.classList.remove("wait"); img.src = drawFlower(c); });
   else { img.src = drawFlower(c); img.className = "drawn"; }
   return img;
 }
 function camTile(c) {
   const b = button(null, "find", () => { flower = c; go("camellia"); }), img = camPicture(c);
-  img.loading = "lazy";
+  b.camellia = c;
   b.append(img, el("span", c.name, "n"), el("span", upper([T.camcolors[c.color], T.camforms[c.form]].filter(Boolean).join(", ").toLowerCase()) || T.camunknown, "d"));
   return b;
 }
@@ -165,18 +192,43 @@ async function drawCamellias() {
 async function drawCamellia() {
   const c = flower, box = $("view-camellia"), top = el("div", null, "top"), card = el("article", null, "tree"), media = el("div", null, "media"), body = el("div", null, "body");
   top.append(button("\u2039 " + T.back, "quiet", () => history.back()));
-  const hero = button(null, "hero"), row = el("div", null, "thumbs"), show = n => {
-    const img = camPicture({ ...c, photos: c.photos.slice(n, n + 1) }, true);
+  const hero = button(null, "hero"), row = el("div", null, "thumbs"), by = el("p", null, "by");
+  let at = 0, seeking = false;
+  const show = n => {
+    at = n;
+    const photo = c.photos[n], img = camPicture({ ...c, photos: photo ? [photo] : [] }, true);
     img.alt = c.name;
     hero.replaceChildren(img);
-    if (!c.photos.length) { hero.append(el("span", T.camdrawn, "tag")); hero.disabled = true; }
-    hero.onclick = () => { view(c.name, c.photos); turn(n); };
+    hero.disabled = !photo;
+    if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
+    hero.onclick = () => { view(c.name, c.photos); turn(at); };
+    by.replaceChildren();
+    if (photo && photo.register) {
+      const link = el("a", T.photo + (photo.credit ? photo.credit + ", " : "") + "International Camellia Register");
+      link.href = photo.page; link.target = "_blank"; link.rel = "noopener";
+      by.append(link);
+      if (!photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
+    }
     row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
   };
-  row.append(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
-  row.hidden = c.photos.length < 2;
-  show(0);
-  media.append(hero, row);
+  // The large version replaces the small one once it has arrived.
+  const sharpen = photo => {
+    const big = new Image();
+    big.referrerPolicy = "no-referrer";
+    big.onload = () => { const img = hero.querySelector("img"); if (flower === c && c.photos[at] === photo && img) { img.turn = null; img.src = photo.medium; } if ($("viewer").open && gallery[index] === photo) load($("vimg"), photo, "large"); };
+    big.src = photo.medium;
+  };
+  const fill = () => {
+    row.replaceChildren(...(c.photos.length > 1 ? c.photos.map((photo, n) => { const b = button(null, null, () => show(n)), img = el("img"); img.alt = T.photo + (n + 1); load(img, photo, "small"); b.append(img); return b; }) : []));
+    row.hidden = c.photos.length < 2;
+    show(0);
+  };
+  if (!c.photos.length && (c.soon || c.wide)) {
+    seeking = true;
+    askPhotos(c).then(() => { seeking = false; c.wide = 0; if (flower === c) fill(); });
+  }
+  fill();
+  media.append(hero, row, by);
   const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
   words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
   if (c.also) words.append(el("p", T.also + c.also, "soft"));
@@ -205,7 +257,7 @@ async function drawCamellia() {
     body.append(el("h3", T.camnear), r, button(T.camnearall(near.length + 1), "wide", () => { Object.assign(camFilter, { color: c.color, form: c.form, more: "" }); camWords = ""; places.camellias = 0; go("camellias"); }));
   }
   const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
-  link.href = "https://camellia.iflora.cn/"; link.target = "_blank"; link.rel = "noopener";
+  link.href = "https://camellia.iflora.cn/Cutivars/Detail?latin=" + encodeURIComponent(c.name); link.target = "_blank"; link.rel = "noopener";
   credit.append(T.camcredit, link, ", CC BY 4.0.");
   body.append(credit);
   card.append(media, body);
@@ -214,9 +266,9 @@ async function drawCamellia() {
   if (flower !== c) return;
   box.replaceChildren(top, deckbox);
   // What was published about it, in English.
-  const fill = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
-  if (c.text != null) return fill(c.text);
-  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) c.text = r.text || ""; fill(c.text); } } catch {}
+  const tell = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
+  if (c.text != null) return tell(c.text);
+  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) c.text = r.text || ""; tell(c.text); } } catch {}
 }
 $("camsearch").oninput = () => { camWords = $("camsearch").value; drawCamellias(); };
 $("camsearch").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
