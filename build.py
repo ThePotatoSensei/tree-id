@@ -15,7 +15,7 @@ def text(name):
     return (HERE / "src" / name).read_text(encoding="utf-8")
 
 
-page = text("page.html").replace("/*TEXTS*/", text("texts.js")).replace("/*CAMELLIAS*/", text("camellia.js") + text("lists.js"))
+page = text("page.html").replace("/*TEXTS*/", text("texts.js")).replace("/*CAMELLIAS*/", "".join(map(text, ("camellia.js", "camfacts.js", "lists.js"))))
 login, trees, pictures, camellias = (text(name) for name in ("login.html", "trees.txt", "pictures.txt", "camellias.txt"))
 assert '"""' not in page + login + trees + pictures + camellias, "Triple quotes would end the Python string"
 icon = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()

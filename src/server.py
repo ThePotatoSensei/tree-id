@@ -546,6 +546,12 @@ def first_photos(slot):
     return [entry["files"][slot][0] for entry in ranked if entry["files"][slot]]
 
 
+def main_photos():
+    """The first picture of every tree and camellia, for the lists. The most useful ones come first."""
+    camellias = [entry["files"][0] for entry in CAMELLIAS if entry["files"]]
+    return [*first_photos("leaf"), *camellias, *first_photos("tree"), *first_photos("fruit"), *first_photos("bark")]
+
+
 def photo_file(wanted, width=330, tries=2):
     """The bytes of a picture, by its number, or None. Only pictures that this program
     showed before can be asked for, and only the small main ones of the guide are kept."""
@@ -569,7 +575,7 @@ def photo_file(wanted, width=330, tries=2):
                     print("No picture %s: %s" % (wanted, err))
                     return None
         time.sleep((1.5 if tries == 2 else 4) * (attempt + 1))
-    if width != 330 or not any(wanted in first_photos(slot) for slot in SLOTS):
+    if width != 330 or wanted not in main_photos():
         return data
     try:
         PHOTO_FOLDER.mkdir(exist_ok=True)
@@ -589,18 +595,22 @@ def gather_photos():
         if album["full"]:
             break
         time.sleep(PHOTO_PAUSE * 125)
-    files = {number for slot in SLOTS for number in first_photos(slot)} | {"about"}
+    files = {*main_photos(), "about"}
     for old in PHOTO_FOLDER.glob("*.*") if PHOTO_FOLDER.is_dir() else []:
         if old.stem not in files or old.suffix not in (".jpg", ".json"):
             old.unlink(missing_ok=True)     # a picture that was replaced, or half of one
-    for slot in ("leaf", "tree", "fruit", "bark"):
-        for number in first_photos(slot):
-            path = PHOTO_FOLDER / (number + ".jpg")
-            if not path.is_file():
-                photo_file(number, tries=4)
-                if not path.is_file() and PHOTO_FOLDER.is_dir() and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE * 1.1:
-                    return print("No room for more pictures of the guide. The others come from Wikimedia.")
-                time.sleep(PHOTO_PAUSE)
+    wanted = main_photos()
+    spare = [number for number in reversed(wanted) if (PHOTO_FOLDER / (number + ".jpg")).is_file()]
+    for number in wanted:
+        path = PHOTO_FOLDER / (number + ".jpg")
+        if not path.is_file():
+            # When it's full, the least important ones make room.
+            while spare and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE + 60_000 and wanted.index(spare[0]) > wanted.index(number):
+                (PHOTO_FOLDER / (spare.pop(0) + ".jpg")).unlink(missing_ok=True)
+            photo_file(number, tries=4)
+            if not path.is_file() and PHOTO_FOLDER.is_dir() and shutil.disk_usage(PHOTO_FOLDER).free < KEEP_FREE * 1.1:
+                return print("No room for more pictures of the guide. The others come from Wikimedia.")
+            time.sleep(PHOTO_PAUSE)
     print("The guide's pictures are ready.")
 
 
@@ -657,8 +667,9 @@ def guide_answer():
 
 
 # --- Camellias -------------------------------------------------------------------
-# About a thousand varieties come with the app: those with a free picture, and those in
-# the Camellia Park of Locarno. All the others are looked up in the international register.
+# 830 varieties come with the app: those with a free picture, and those in the Camellia Park of
+# Locarno. About 1,200 more are added as soon as the international register is loaded: the garden
+# varieties that it has a photograph of. All the others are found by searching.
 
 def read_camellias(text):
     fields = ("id", "name", "also", "from", "ja", "year", "land", "color", "second", "pattern", "form", "size",
@@ -673,15 +684,17 @@ def read_camellias(text):
 
 
 def camellia_answer():
-    """The varieties that come with the app, compressed, and a mark that changes with them."""
+    """The varieties in the list, compressed, and a mark that changes with them."""
     with album["lock"]:
         photos = guide_photos()
         if not album["camellias"]:
-            soon = {key for key, _ in tuple(flowers.todo)}
-            rows = [{**{k: v for k, v in entry.items() if v and k != "files"}, **({"soon": 1} if entry["id"] in soon else {}),
-                     "photos": [photos[n] for n in entry["files"] if n in photos] or flowers.photos(entry["id"])}
-                    for entry in CAMELLIAS]
-            plain = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+            rows = []
+            for entry in CAMELLIAS:
+                found = [dict(photos[n]) for n in entry["files"] if n in photos]
+                if found and entry["files"][0] in photos:
+                    found[0]["small"] = "/photo/" + entry["files"][0]
+                rows.append({**{k: v for k, v in entry.items() if v and k != "files"}, "photos": found})
+            plain = json.dumps(rows + register.more(), ensure_ascii=False, separators=(",", ":")).encode()
             album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
         return album["camellias"]
 
@@ -695,9 +708,9 @@ def simple(name):
 class Register:
     """The international register: about 23,900 varieties with what was published about each,
     and 21,000 other names. It's fetched once and kept in the temporary folder."""
-    FIELDS = ("id", "name", "from", "ja", "text", "year", "land", "gone")
+    FIELDS = ("id", "name", "from", "ja", "text", "year", "land", "gone", "mean")
     COLUMNS = ("CultivarId", "CultivarEpithet", "SpeciesOrCombination", "JapaneseName", "DescriptionEn",
-               "YearPublished", "Country", "IsExtinct")
+               "YearPublished", "Country", "IsExtinct", "Meaning", "CultivarType", "DefaultPhoto")
 
     def __init__(self):
         self.rows, self.names, self.places = [], [], {}
@@ -718,6 +731,14 @@ class Register:
                 names.append((simple(other), named[name], other))
         self.places = {row[0]: place for place, row in enumerate(rows)}
         self.names, self.rows = names, rows
+        album["camellias"] = None
+        flowers.enlist([(row["id"], row["name"]) for row in self.more()])
+
+    def more(self):
+        """The garden varieties with a photograph that don't come with the app."""
+        ours = {entry["id"] for entry in CAMELLIAS}
+        return [{k: v for k, v in zip(self.FIELDS, row) if v} for row in self.rows
+                if row[10] and "Ornamental" in row[9] and row[0] not in ours]
 
     def load(self):
         """Runs in the background after every start."""
@@ -795,6 +816,7 @@ class Flowers:
         self.todo, self.tries = deque(), {}
         self.urgent, self.bell = {}, threading.Condition()
         self.rest, self.failures, self.new = 0.0, 0, 0
+        self.start = uuid.uuid4().hex[:6]
 
     @classmethod
     def read(cls, answer, most=4):
@@ -839,7 +861,6 @@ class Flowers:
         if kind == "list":
             answer = json.loads(self.visit("/Cutivars/SearchPhotosList", latin=name, page=1))
             self.known[key] = [int(time.time()), self.read(answer)]
-            album["camellias"] = None
         else:
             shown = re.search(r'og:image"\s+content="(%s)"' % self.ADDRESS, self.visit("/Photos/Detail", id=key), re.I)
             self.large[key] = shown[1] if shown else ""
@@ -868,7 +889,8 @@ class Flowers:
                 print("No answer from the camellia register about %s: %s" % (name or key, err))
                 self.tries[key] = self.tries.get(key, 0) + 1
                 if not done and self.tries[key] < 3:
-                    self.todo.append((key, name))
+                    with self.bell:
+                        self.todo.append((key, name))
             time.sleep(FLOWERS_PAUSE)
         if done:
             with self.bell:
@@ -893,7 +915,32 @@ class Flowers:
         old = time.time() - self.KEEP
         self.known = {key: value for key, value in self.known.items() if value[0] > old}
         entries = sorted((entry for entry in CAMELLIAS if not entry["files"]), key=lambda entry: not entry["park"])
-        self.todo = deque((entry["id"], entry["name"]) for entry in entries if entry["id"] not in self.known)
+        with self.bell:
+            others, self.todo = list(self.todo), deque()        # the register may have been faster
+        self.enlist([(entry["id"], entry["name"]) for entry in entries])
+        self.enlist(others)
+
+    def enlist(self, varieties):
+        """Adds varieties to the round."""
+        with self.bell:
+            waiting = {key for key, _ in self.todo}
+            self.todo.extend(item for item in varieties if item[0] not in self.known and item[0] not in waiting)
+            self.bell.notify()
+
+    def prefer(self, keys):
+        """Those on someone's screen come first."""
+        with self.bell:
+            first = [item for item in self.todo if item[0] in keys]
+            if first:
+                self.todo = deque(first + [item for item in self.todo if item[0] not in keys])
+
+    def news(self, since):
+        """The first photograph of each variety that was looked up after that point."""
+        start, _, at = since.partition(".")
+        known = list(self.known.items())
+        fresh = known[int(at):] if start == self.start and at.isdigit() else known
+        return {"since": "%s.%d" % (self.start, len(known)), "left": len(self.todo), "none": [key for key, value in fresh if not value[1]],
+                "photos": {key: self.photos(key)[0] for key, value in fresh if value[1]}}
 
     def save(self, enough):
         if self.new < enough:
@@ -1357,8 +1404,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json(200, register.find(query.get("q", [""])[0][:60]))
         elif path == "/flowers":
-            query = urllib.parse.parse_qs(query)
-            self.send_flowers(query.get("id", [""])[0], query.get("large", [""])[0])
+            query = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+            if "id" in query:
+                return self.send_flowers(query["id"], query.get("large", ""))
+            if "want" in query:
+                flowers.prefer(set(query["want"].split(",")[:60]))
+            self.send_json(200, flowers.news(query.get("since", "")))
         elif path == "/species":
             query = urllib.parse.parse_qs(query)
             name = query.get("name", [""])[0]
@@ -1508,9 +1559,9 @@ def self_check():
     assert all(not e["like"] or e["like"] in GUIDE for e in GUIDE.values())
     assert len(CAMELLIAS) > 800 and len({entry["id"] for entry in CAMELLIAS}) == len(CAMELLIAS)
     book = Register()
-    book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno",
+    book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno\tSnow\tFor Ornamental\tx",
               "Synonym\tCultivarEpithet\nLe\u00f3n's\tT\u014djitsu-no-yuki")
-    assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"]
+    assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"] and book.more()[0]["mean"] == "Snow"
     photo = lambda n, by, first=False: {"Id": "%036d" % n, "ImageUrl": "https://file1.iflora.cn/Upload/2021/1/20/T/a-%d.JPG" % n,
                                        "CopyRight": by, "IsDefaultPhoto": first}
     best = Flowers.read({"data": [photo(1, "Book: 2007_X", True), photo(2, "Ren&#233; Y"), photo(3, "Ren&#233; Y"), photo(4, "Z")]})

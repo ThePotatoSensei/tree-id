@@ -120,7 +120,7 @@ $("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").close(); };
 // ---- The playlists in the library, and one of them ----
 function thingPicture(x) {
   if (isFind(x)) { const img = el("img"); img.src = x.thumb; img.alt = ""; return img; }
-  return x.key ? treePicture(x) : camPicture(x);
+  return x.key ? treePicture(x) : camPicture(x, false, true);
 }
 function cover(l, things) {
   const box = el("div", null, "cover");
@@ -170,7 +170,7 @@ async function drawPlaylist() {
   }
   const grid = el("div", null, "grid");
   grid.append(...things.map(x => {
-    const b = isFind(x) ? findButton(x, true, "playlist") : x.key ? treeTile(x, () => openThing(x, "playlist")) : camTile(x);
+    const b = isFind(x) ? findButton(x, true, "playlist") : x.key ? treeTile(x, () => openThing(x, "playlist")) : camTile(x, true);
     if (editing) {
       b.onclick = () => { flip(l, itemOf(x)); drawPlaylist(); };
       b.querySelector(".ok")?.remove();
