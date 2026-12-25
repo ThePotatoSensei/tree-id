@@ -1,5 +1,5 @@
 // ---- Camellias ----
-// About 800 varieties come with the app, all the others from the register that the server keeps.
+// 830 varieties and the wild species come with the app, 23,000 others from the register that the server keeps.
 const CAM = new Map();
 let camLoad = null, flower = null, flowerFrom = "guide", camWords = "";      // flowerFrom: the page it was opened from
 // Well-known varieties, all with pictures that were looked at: the quiz starts with these.
@@ -7,18 +7,36 @@ const FAMOUS = new Set("118 584 822 1697 1559 1459 1762 1781 1292 3310 3355 3469
 // Pictures that clearly show one flower form, chosen by looking at each: the only ones for that question of the quiz.
 const FORM_OF = new Map("1:130353564 145975975 145975981 145975988 181798914 41943994 57513334 60433233 45263171 146266415 71326940 2247874 146032664 146032699 131566869 53508927 68518854 58008775 58030937 3278853 131566928 3278828 181801033 25153328 61002443 61002440 41945469 41947200 91929924 10860160 53810564 895961|s:60986233 46831676 160102969 160102971 2247857 61216671 59814286 820081 61094216 62066234 62271902 61777366 91935273 61568845 61778688 46863390 61569148 73231382 1436486 45182908 61189850 19025275 25799311 60996805 2247890 58566329|a:41947112 1875076 41946269 41946216 41945857 41946747 41944581 41946368 816867 160102975 160102977 32128380 160102979|p:18506233 517522 91907664 41946135 62097462 62271774 62317283 57533488 1863089 91923371 6263464|r:53810577 156860761 19025288 104028237 91929905|f:21400214 45024771 48433834 51656576 41946961 41946953 56905105 160102978 189182137 3804460 45024648 710687 26891138 20835952 20806066 37003992 105882954 20826643 156807610 55921556 18506313".split("|").flatMap(x => x.slice(2).split(" ").map(id => [id, x[0]])));
 const NO_FLOWER = new Set("22954066 58016724 100020515 100020512 58017113".split(" "));      // pictures of leaves, buds or the whole shrub
-const camFilter = { color: "", form: "", more: "" };
+const camFilter = { color: "", form: "", more: "photo" };
+const camReset = () => Object.assign(camFilter, { color: "", form: "", more: "photo" });
 function loadCamellias() {
-  return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(async list => {
-    for (const row of list) CAM.set(row.id, row.text ? { ...fromRegister(row), wide: 0 } : row);
-    for (const c of CAM.values()) { c.soon = !c.photos.length; c.plain = camPlain(c.name); c.other = c.also ? camPlain(c.also) : ""; }
+  return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(async ({ ours, kinds, others }) => {
+    for (const row of ours) CAM.set(row.id, row);
+    camCount = ours.length + (others ? others.split("\n").length : 0);
+    const from = kinds.map(kind => kind.replace(/^C\. /, "").replace(/ C\. /g, " "));
+    for (const line of others ? others.split("\n") : []) {
+      const [id, name, kind, looks] = line.split("\t"), [color, second, pattern, form, size, early, late, scent] = [...looks].map(x => x === "-" ? "" : x);
+      CAM.set(id, { id, name, from: from[kind], color, second, pattern, form, size, season: early + late, scent, photos: [], more: 1 });
+    }
+    for (const c of CAM.values()) {
+      if (c.wild) wildFacts(c);
+      c.soon = !c.photos.length && !c.wild; c.plain = camPlain(c.wild ? c.from : c.name); c.other = c.also ? camPlain(c.also) : "";
+    }
+    camSorted = camSort([...CAM.values()]);
     await camNews();
   }).catch(() => { camLoad = null; });
+}
+// A wild species is called by its Latin name. "wide" is in centimetres, "months" are numbers such as 11-2.
+function wildFacts(c) {
+  const across = (c.wide || "").split("\u2013").map(parseFloat), middle = (across[0] + across[across.length - 1]) / 2;
+  c.name = "Camellia " + c.from;
+  c.across = c.wide; c.wide = 0;
+  if (middle) c.size = middle < 6 ? "m" : middle < 7.5 ? "s" : middle < 10 ? "M" : middle < 12.5 ? "L" : "V";
 }
 
 // The server looks up where the register shows its photographs, one variety after the other.
 // Those that are on this screen come first, and the list fills up by itself.
-let camSince = "", camLeft = 0, camAsked = 0, camMore = false;
+let camSorted = [], camCount = 0, camSince = "", camLeft = 0, camAsked = 0, camMore = false;
 const wanted = new Set();
 async function camNews() {
   camAsked = Date.now();
@@ -30,13 +48,13 @@ async function camNews() {
     const news = await reply.json();
     camSince = news.since; camLeft = news.left;
     // Right after a restart the server had only the varieties that come with the app.
-    if (news.all > CAM.size && !camMore) { camMore = true; camLoad = null; await loadCamellias(); if (shown === "camellias") drawCamellias(); return; }
+    if (news.all > camCount && !camMore) { camMore = true; camLoad = null; camSince = ""; await loadCamellias(); if (shown === "camellias") drawCamellias(); return; }
     for (const id of news.none) if (CAM.has(id)) CAM.get(id).soon = false;
     for (const [id, photo] of Object.entries(news.photos)) {
-      const c = CAM.get(id);
-      if (!c || (c.photos.length && !c.photos[0].early)) continue;
-      if (!c.photos.length || c.photos[0].small !== photo.small) c.fresh = true;
-      c.photos = [photo]; c.soon = false;
+      const c = CAM.get(id), [start, credit, kind] = photo, small = "/flower/c" + id + "-" + start;
+      if (!c || (c.photos.length && !c.photos[0].brief)) continue;
+      if (!c.photos.length || c.photos[0].small !== small) c.fresh = true;
+      c.photos = [{ small, credit, brief: 1, ...(kind === 1 ? { early: 1 } : kind ? { scan: 1 } : {}) }]; c.soon = false;
     }
     for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) {
       const img = b.querySelector("img");
@@ -59,7 +77,11 @@ async function askPhotos(c, large) {
     if (!reply.ok) return;
     const { photos, known } = await reply.json();
     if (known) c.soon = false;
-    if (photos.length && !photos[0].early && c.photos[0] && c.photos[0].early) c.photos = [];
+    // The list has less about the first one. It stays the same picture, with the address that's already loaded.
+    const first = c.photos[0];
+    if (photos.length && first && first.brief) {
+      if (photos[0].small.startsWith("/flower/" + first.small.split("-").pop())) { photos[0].small = first.small; if (!photos[0].early) delete first.early; } else c.photos = [];
+    }
     photos.forEach((p, n) => { if (c.photos[n]) Object.assign(c.photos[n], p); else c.photos.push(p); });
   } catch {}
 }
@@ -75,50 +97,6 @@ const ahead = new IntersectionObserver(all => {
   }
   if (more) { clearTimeout(ahead.soon); ahead.soon = setTimeout(camNews, 500); }
 }, { rootMargin: "4500px 0px" });
-
-// Reads colour, form, size and season out of the register's English descriptions.
-const COLORS = "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p".split("|").map(x => x.split(":"));
-const COLOR_WORDS = new RegExp("\\b(" + COLORS.map(c => c[0].replace(/ /g, "[\\s-]+")).join("|") + ")\\b", "gi"), COLOR_OF = new Map(COLORS);
-const FORMS = [["FORMAL|imbricat", "f"], ["ROSEFORM", "r"], ["incomplete[\\s-]+double|semi[\\s-]*double", "s"], ["paeony|peony|paeoni\\w*|informal double|elegans form", "p"], ["anemon\\w*", "a"], ["single", "1"], ["tubular|trumpet|wabisuke", "1"], ["double", "d"]];
-function readFacts(text, name) {
-  let t = " " + text.replace(/[\u2018\u2019\u00b4`]/g, "'").replace(/\s+/g, " ");
-  t = t.replace(/^[^:]{0,220}?(?:p\.\s?\d+|\d{4}|pl\.\s?\d+)[^:]{0,80}:\s/i, " ");        // the source at the start
-  t = t.replace(/(^|[^A-Za-z])'[A-Z][^']*(?:'s [^']*)?'/g, "$1 X ").replace(/colou?r (?:plate|photo)[^.]*\.?/gi, " ").replace(/R\.?H\.?S\.?[^.;,)]*[\d.]+[A-D]?/g, " ")
-    .replace(/\b(?:seedling|cross|sport|mutation|mutant|hybrid|derived|raised)\s+(?:of|from|between)\s+[^,.;:]*/gi, " # ")
-    .replace(/(?:\b[A-Z][\w'-]+\s+)+[A-Z][\w'-]+/g, " X ").replace(/rose[\s-]+(?:form|double|shaped)/gi, "ROSEFORM").replace(/form(?:al)?[\s-]+double/gi, "FORMAL");
-  const parts = t.replace(/([.;])\s+/g, "$1\n").split("\n").filter(s => !/\b(synonym|orthographic|sports?:|there is also|see also|also a variegated|different reading|erroneous)/i.test(s));
-  const body = parts.map(s => s.replace(/(?:\b(?!with\b|and\b|has\b|have\b)[\w-]+\s+){0,3}\b(?:stamens?|filaments?|anthers?|leaves|leaf|foliage|growth|buds?|style|pistil|stem|petaloids?|calyx|sepals?|veins?|veining|bark|bush|berr\w+)\b(?:\s+(?:is|are|with|of|have|has|and)\s+(?:[\w-]+[\s,]*){0,4})?/gi, " # ")).join(" ");
-  const colors = [];
-  for (const m of body.matchAll(COLOR_WORDS)) {
-    let c = COLOR_OF.get(m[1].toLowerCase().replace(/[\s-]+/g, " "));
-    const before = body.slice(Math.max(0, m.index - 24), m.index);
-    if (c === "p" && /\b(pale|light|soft|delicate|faint\w*|blush)[\s,-]+(\w+[\s-]+)?$/i.test(before)) c = "l";
-    if (c === "r" && /\b(dark|deep|black\w*)[\s,-]+(\w+[\s-]+)?$/i.test(before)) c = "d";
-    if (colors[colors.length - 1] !== c) colors.push(c);
-    if (colors.length > 3) break;
-  }
-  const pattern = /\b(strip|streak|fleck|speckl|dash|lined|pencil)/i.test(body) ? "s"
-    : /\b(border|margin|edge|picotee|rim|fring)\w*\s+(?:\w+\s+){0,2}(?:in |of |with )?(?:white|pink|red|rose|deep|pale|dark|crimson)|(?:white|pink|red|rose)\s+(?:border|margin|edge|picotee|rim)/i.test(body) ? "e"
-    : /\b(blotch|splash|marbl|spott|moir|mottl)|variegated (?:with |by )?(?:white|red|pink|rose)|(?:white|red|pink|rose) variegat/i.test(body) || /variegat/i.test(name) ? "b" : "";
-  let form = "", at = 1e9;
-  for (const [words, code] of FORMS) { const m = body.match(new RegExp("\\b(?:" + words + ")", "i")); if (m && m.index < at) { at = m.index; form = code; } }
-  let size = "";
-  const cm = t.match(/(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?(?:diameter|across|dia\b|diam|wide|in width|x\s*\d+(?:[.,]\d+)?\s*cm\.?\s*(?:deep|in depth|high))/i);
-  if (cm && !/leaf|leaves/i.test(t.slice(Math.max(0, cm.index - 45), cm.index))) {
-    const v = x => parseFloat(x.replace(",", ".")), d = cm[2] ? (v(cm[1]) + v(cm[2])) / 2 : v(cm[1]);
-    size = d < 6 ? "m" : d < 7.5 ? "s" : d < 10 ? "M" : d < 12.5 ? "L" : d < 25 ? "V" : "";
-  }
-  if (!size) {
-    const m = body.match(/\b(very large|large|medium|small|miniature)\b(?:\s*(?:to|-)\s*(?:very )?\w+)?[\s,-]*(?:sized?|flower\w*|bloom\w*|FORMAL|ROSEFORM|semi|single|double|peony|anemone|(?:\w+[\s,]+){0,3}(?:pink|red|white|rose|crimson|scarlet|flower|bloom)\w*)/i);
-    if (m) size = { "very large": "V", large: "L", medium: "M", small: "s", miniature: "m" }[m[1].toLowerCase()];
-  }
-  const season = parts.filter(s => /bloom|flower|season/i.test(s)).join(" ").match(/\b(very early|early|mid[\s-]*season|late|very late)\b(?:\s*(?:to|-|and)\s*(?:the\s+)?(very late|late|mid[\s-]*season|early))?/i);
-  const when = x => !x ? "" : /early/i.test(x) ? "e" : /late/i.test(x) ? "l" : "m";
-  const scent = /\b(fragran|scent|perfum)/i.test(body) && !/(?:no|not|without|lacks?|slight\w*|faint\w*)\s+(?:\w+\s+)?(?:fragran|scent|perfum)|unscented/i.test(body);
-  return { color: colors[0], second: pattern && colors[1], pattern, form, size, season: season && [...new Set(when(season[1]) + when(season[2]))].join(""), scent: scent ? "y" : "" };
-}
-// A line of the register becomes a variety like those that come with the app.
-const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: r.photos || [], text: r.text || "", wide: 1 };
 
 // Draws a flower of that colour and form, for varieties without a picture.
 const PAINT = { w: ["#fffaf0", "#d9cfb8"], l: ["#f9cdd8", "#e096ab"], p: ["#ec7f9f", "#c24a70"], r: ["#d62f3f", "#97121f"], d: ["#87182a", "#4f0814"], y: ["#f6e283", "#cdb040"], v: ["#b06bb5", "#7b3a83"], "": ["#e6e2da", "#b9b3a6"] };
@@ -151,13 +129,27 @@ function drawFlower(c) {
 }
 
 // The kinds of camellia that differ in looks and care: autumn, reticulata, williamsii, snow, Higo, tea, japonica, others.
-const camGroup = from => { for (const [words, group] of [[/sasanqua|hiemalis|vernalis/, "s"], [/rusticana/, "n"], [/higo/i, "g"], [/sinensis/, "t"], [/williamsii|saluenensis/, "w"], [/reticulata/, "r"], [/^japonica$/, "j"]]) if (words.test(from || "")) return group; return "h"; };
+const camGroup = from => { for (const [words, group] of [[/sasanqua|hiemalis|vernalis/, "s"], [/rusticana/, "n"], [/higo/i, "g"], [/sinensis|assamica/, "t"], [/williamsii|saluenensis/, "w"], [/reticulata/, "r"], [/^japonica$/, "j"]]) if (words.test(from || "")) return group; return "h"; };
+// Yellow ones come from warm forests. Those with a text of their own keep it: japonica, sasanqua, the tea plant and so on.
+const wildGroup = c => c.color === "y" ? "y" : /^(?:japonica|sasanqua|rusticana|sinensis|assamica|reticulata)$/.test(c.from) ? camGroup(c.from) : "x";
+const monthName = n => new Intl.DateTimeFormat(prefs.lang, { month: "long" }).format(new Date(2026, n - 1, 15));
+const monthsText = m => m && upper(m.split("-").map(n => monthName(+n)).join("\u2013"));
+const homeText = r => r && r.replace(/\b[A-Z]{2}\b/g, code => T.camplaces[code] || code);
+// The places of the months in the bar, which runs from October to May. Empty if it flowers in summer.
+function barMonths(m) {
+  const all = new Set();
+  if (!m) return all;
+  const [from, to] = [...m.split("-"), m].map(Number);
+  for (let n = from; ; n = n % 12 + 1) { const at = (n + 2) % 12; if (at > 7) return new Set(); all.add(at); if (n === (to || from) || all.size > 11) return all; }
+}
 // Parents, sports and namesakes that are in the list too.
 function camKin(c, f) {
   const names = new Set([f.from, f.sport, ...(f.sports || [])].filter(Boolean).flatMap(s => [...s.matchAll(/'([^']+)'|\(([^)]+)\)/g)].map(m => m[1] || m[2])
     .concat(s.split(" \u00d7 ").map(x => x.replace(/\([^)]*\)/g, "").replace(/C\. [a-z]+ ?(?:hybrid ?)?/, "").replace(/'/g, "")))).map(camPlain).filter(x => x.length > 2));
+  // Of a wild species: the varieties that descend from it.
+  if (c.wild) return camSorted.filter(x => !x.wild && (x.from || "").split(/[^a-z]+/i).includes(c.from)).sort((a, b) => (b.photos.length > 0) - (a.photos.length > 0)).slice(0, 10);
   const own = c.plain || camPlain(c.name), near = x => own.length > 4 && x.plain.startsWith(own) && /^(?:variegated|pink|white|red|blush|supreme|rosea|alba|rubra|sport)/.test(x.plain.slice(own.length));
-  return [...CAM.values()].filter(x => x.id !== c.id && (names.has(x.plain) || (x.also && x.also.split(/, ?/).some(a => names.has(camPlain(a)))) || near(x) || (x.plain.length > 4 && own.startsWith(x.plain) && /^variegated/.test(own.slice(x.plain.length))))).slice(0, 10);
+  return camSorted.filter(x => x.id !== c.id && (names.has(x.plain) || (x.also && x.also.split(/, ?/).some(a => names.has(camPlain(a)))) || near(x) || (x.plain.length > 4 && own.startsWith(x.plain) && /^variegated/.test(own.slice(x.plain.length))))).slice(0, 10);
 }
 
 const colorText = c => !c.color ? "" : T.camcolors[c.color] + (c.pattern ? T.campatterns[c.pattern](c.second && T.camtints[c.second]) : "");
@@ -193,8 +185,54 @@ function camCard() {
   return b;
 }
 const camPlain = s => s.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
-const camMatches = words => { const w = camPlain(words); return [...CAM.values()].filter(c => c.plain.includes(w) || c.other.includes(w)); };
-const camOrder = new Intl.Collator("en"), camSort = list => list.sort((a, b) => camOrder.compare(a.name, b.name));
+const camSort = list => list.sort((a, b) => a.plain < b.plain ? -1 : a.plain > b.plain ? 1 : 0);
+const camWord = words => camPlain(words.replace(/^\s*(?:camell?ias?|c\.)\s+/i, ""));
+// The same name first, then those that start like it, and those with a photo before the others.
+function camMatches(words) {
+  const w = camWord(words), rank = c => (c.plain === w ? 0 : c.plain.startsWith(w) ? 2 : c.plain.includes(w) ? 4 : c.other.includes(w) ? 6 : 8) + (c.photos.length ? 0 : 1);
+  if (!w) return [];
+  // The name of a species also finds its varieties.
+  const kind = w.length > 4 ? c => c.from && c.from.toLowerCase().includes(w) : () => false;
+  return camSorted.filter(c => c.plain.includes(w) || c.other.includes(w) || kind(c)).map(c => [rank(c), c]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
+// Names that differ by a few letters, for whoever isn't sure how it's written.
+function camGuess(words) {
+  const w = camWord(words), limit = w.length > 9 ? 3 : w.length > 5 ? 2 : w.length > 3 ? 1 : 0, found = [];
+  for (const c of limit ? camSorted : []) {
+    const names = [c.plain, ...(c.also ? c.also.split(/, ?/).map(camPlain) : [])];
+    // While someone is still typing, the start of a name counts too.
+    const far = Math.min(...names.flatMap(n => Math.abs(n.length - w.length) <= limit ? [distance(w, n)] : n.length > w.length && w.length > 6 ? [distance(w, n.slice(0, w.length))] : []));
+    if (far <= limit) found.push([far - (c.wild ? .5 : 0) + (c.photos.length ? 0 : .2), c]);
+  }
+  return found.sort((a, b) => a[0] - b[0]).slice(0, 12).map(x => x[1]);
+}
+
+// Of 24,000 camellias only the tiles near the screen exist. All rows are equally high, so the place
+// of each is known before it's drawn. They come long before they're scrolled into view.
+const BLOCK = 60;
+const blocks = new IntersectionObserver(all => {
+  let more = false;
+  for (const { target, isIntersecting } of all) {
+    if (isIntersecting === !!target.firstChild) continue;
+    if (!isIntersecting) { target.replaceChildren(); continue; }
+    target.append(...target.items.map(c => camTile(c)));
+    for (const c of target.items) if (c.soon) { wanted.delete(c.id); wanted.add(c.id); more = true; }
+  }
+  if (more) { clearTimeout(ahead.soon); ahead.soon = setTimeout(camNews, 500); }
+}, { rootMargin: "4500px 0px" });
+function longGrid(list) {
+  const parts = [];
+  for (let n = 0; n < list.length; n += BLOCK) { const b = el("div", null, "grid block"); b.items = list.slice(n, n + BLOCK); parts.push(b); }
+  return parts;
+}
+function sizeBlocks() {
+  const all = $("camgrid").querySelectorAll(".block");
+  if (!all.length || !all[0].clientWidth) return;
+  const columns = getComputedStyle(all[0]).gridTemplateColumns.split(" "), row = parseFloat(columns[0]) + 86;
+  $("camgrid").style.setProperty("--row", row + "px");
+  for (const b of all) { const rows = Math.ceil(b.items.length / columns.length); b.style.height = rows * row + (rows - 1) * 12 + "px"; }
+}
+new ResizeObserver(sizeBlocks).observe($("camgrid"));
 
 let camAsk = 0;
 async function drawCamellias() {
@@ -207,7 +245,7 @@ async function drawCamellias() {
   if (!CAM.size) return box.replaceChildren(el("p", T.noguide, "soft"));
   $("camtext").textContent = gather ? T.gather2 : T.cam2(CAM.size);
   const chips = (id, key, items) => $(id).replaceChildren(...items.map(([value, text, art]) => {
-    const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; drawCamellias(); });
+    const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; $("camletters").scrollLeft = 0; drawCamellias(); });
     if (art) b.prepend(art);
     b.setAttribute("aria-pressed", camFilter[key] === value);
     return b;
@@ -215,20 +253,29 @@ async function drawCamellias() {
   const dot = c => { const i = el("i"); i.style.background = PAINT[c][0]; return i; }, icon = form => { const img = el("img"); img.alt = ""; img.src = drawFlower({ color: "p", form }); return img; };
   chips("camcolors", "color", [["", T.camall], ..."wlprdyv".split("").map(c => [c, T.camcolors[c], dot(c)])]);
   chips("camforms", "form", [["", T.camanyform], ..."1saprfd".split("").map(f => [f, T.camforms[f], icon(f)])]);
-  chips("cammore", "more", [["", T.camany], ["park", T.campark], ["photo", T.camphoto], ["two", T.camtwo], ["scent", T.camscent]]);
-  const words = camPlain(camWords), more = { "": () => true, park: c => c.park, photo: c => c.photos.length, two: c => c.pattern, scent: c => c.scent }[camFilter.more];
-  const list = camSort((words ? camMatches(camWords) : [...CAM.values()]).filter(c => (!camFilter.color || c.color === camFilter.color) && (!camFilter.form || c.form === camFilter.form) && more(c)));
-  const grid = el("div", null, "grid"), marks = new Map(), jump = $("camletters"), letter = c => (c.plain[0] || "#").toUpperCase();
+  chips("cammore", "more", [["photo", T.camphoto], ["", T.camany], ["wild", T.camwild], ["park", T.campark], ["two", T.camtwo], ["scent", T.camscent]]);
+  const words = camWord(camWords), more = { "": () => true, wild: c => c.wild, park: c => c.park, photo: c => words || c.photos.length, two: c => c.pattern, scent: c => c.scent }[camFilter.more];
+  const fits = c => (!camFilter.color || c.color === camFilter.color) && (!camFilter.form || c.form === camFilter.form) && more(c);
+  const list = (words ? camMatches(camWords) : camSorted).filter(fits), guesses = words.length > 3 && !list.length ? camGuess(camWords) : [];
+  const parts = [], jump = $("camletters"), marks = [], letter = c => /^[a-z]/.test(c.plain) ? c.plain[0].toUpperCase() : "#";
   jump.hidden = !!words || list.length < 60;
-  grid.append(...list.flatMap(c => {
-    const top = [];
-    if (!jump.hidden && !marks.has(letter(c))) { const h = el("h2", letter(c), "letter"); marks.set(letter(c), h); top.push(h); }
-    return [...top, camTile(c, true)];
-  }));
-  jump.replaceChildren(...[...marks].map(([a, h]) => button(a, null, () => h.scrollIntoView({ block: "start" }))));
+  if (jump.hidden) parts.push(...longGrid(list));
+  else for (let n = 0; n < list.length;) {
+    let end = n;
+    while (end < list.length && letter(list[end]) === letter(list[n])) end++;
+    const h = el("h2", letter(list[n]), "letter");
+    marks.push(h);
+    parts.push(h, ...longGrid(list.slice(n, end)));
+    n = end;
+  }
+  jump.replaceChildren(...marks.map(h => button(h.textContent, null, () => h.scrollIntoView({ block: "start" }))));
+  blocks.disconnect();
+  box.replaceChildren(...(guesses.length ? [] : [el("p", T.camcount(list.length), "soft")]), ...parts);
+  if (guesses.length) box.append(el("h2", T.camguess, "letter"), ...longGrid(guesses));
+  sizeBlocks();
+  box.querySelectorAll(".block").forEach(b => blocks.observe(b));
   const narrowed = camFilter.color || camFilter.form || camFilter.more;
-  box.replaceChildren(el("p", T.camcount(list.length), "soft"), grid);
-  if (narrowed) box.append(button(T.camshowall, "wide", () => { Object.assign(camFilter, { color: "", form: "", more: "" }); drawCamellias(); }));
+  if (narrowed && !words) box.append(button(T.camshowall(CAM.size), "wide", () => { Object.assign(camFilter, { color: "", form: "", more: "" }); drawCamellias(); scrollTo(0, 0); }));
   // The rest of the register, as soon as the typing stops.
   const ask = ++camAsk;
   if (words.length < 2) return;
@@ -240,11 +287,11 @@ async function drawCamellias() {
     const reply = await fetch("/register?q=" + encodeURIComponent(camWords)), found = await reply.json();
     if (!reply.ok || ask !== camAsk) return;
     if (!found.all) return rest.append(el("p", T.camwait, "soft"));
-    const others = found.rows.map(fromRegister).filter(c => !list.includes(c)), more = el("div", null, "grid");
+    // Other names of the same variety, which only the server knows.
+    const others = found.rows.filter(([id, also]) => also && CAM.has(id) && !list.includes(CAM.get(id))), more = el("div", null, "grid");
     if (!others.length) return;
-    more.append(...others.map(camTile));
-    rest.append(el("h2", T.camregister, "letter"), el("p", T.camregister2(found.all), "soft"), more);
-    if (found.found > found.rows.length) rest.append(el("p", T.cammany(found.found), "soft"));
+    more.append(...others.map(([id, also]) => { const b = camTile(CAM.get(id)); b.querySelector(".d").textContent = T.also + also; return b; }));
+    rest.append(el("h2", T.camothers, "letter"), more);
   } catch {}
 }
 
@@ -262,14 +309,19 @@ async function drawCamellia() {
     hero.disabled = !photo;
     if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
     hero.onclick = () => { view(c.name, c.photos); turn(at); };
+    sign(n);
+    row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
+  };
+  // Who took it. Once that's known, the large version is looked up too.
+  const sign = n => {
+    const photo = c.photos[n];
     by.replaceChildren();
-    if (photo && photo.far) {
-      const link = el("a", T.photo + (photo.credit ? photo.credit + ", " : "") + "International Camellia Register");
+    if (photo && (photo.far || photo.brief || c.wild)) {
+      const link = el("a", T.photo + (photo.credit || "") + (c.wild ? "" : (photo.credit ? ", " : "") + "International Camellia Register"));
       link.href = photo.page || registerPage(c); link.target = "_blank"; link.rel = "noopener";
       by.append(link);
       if (photo.register && !photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
     }
-    row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
   };
   // The large version replaces the small one once it has arrived.
   const sharpen = photo => {
@@ -283,39 +335,50 @@ async function drawCamellia() {
     row.hidden = c.photos.length < 2;
     if (keep) row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n)); else show(n);
   };
-  if (!c.full && (c.wide || c.soon || (c.photos[0] && c.photos[0].far))) {
+  if (!c.full && !c.wild && !(c.photos[0] && c.photos[0].id)) {
     seeking = true;
     const some = c.photos.length, first = c.photos[0];
-    askPhotos(c).then(() => { seeking = false; c.wide = 0; c.full = !(c.photos[0] && c.photos[0].early); if (flower === c && (!some || c.photos.length > some || c.photos[0] !== first)) paint(at, !!some && c.photos[0] === first); });
+    askPhotos(c).then(() => {
+      seeking = false; c.wide = 0; c.full = !(c.photos[0] && c.photos[0].early);
+      if (flower !== c) return;
+      const same = !!some && c.photos[0] === first;
+      if (!same || c.photos.length > some) paint(at, same);
+      if (same) sign(at);
+    });
   }
   paint(0);
   media.append(hero, row, by);
-  const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
-  words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
+  const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid", latin = el("p", null, "latin");
+  const fillLatin = () => { latin.textContent = c.wild ? T.camwildone : (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""); };
+  fillLatin();
+  words.append(el("h2", c.name), latin);
   if (c.also) words.append(el("p", T.also + c.also, "soft"));
   names.append(words);
-  const facts = el("dl", null, "facts"), story = el("section"), group = camGroup(c.from);
+  const facts = el("dl", null, "facts"), story = el("section"), group = c.wild ? wildGroup(c) : camGroup(c.from);
   const table = (box, rows) => box.replaceChildren(...rows.filter(x => x[1]).map(([name, value]) => { const d = el("div"); d.append(el("dt", name), el("dd", value)); return d; }));
   const bare = s => s && s.replace(/^'([^']+)'$/, "$1"), local = s => prefs.lang === "it" ? s.replace(/(\d)\.(\d)/g, "$1,$2") : s;
   // First what the app knows, then again with what its description adds.
   const fillFacts = (f, mean) => {
     const size = T.camsizes[c.size];
-    table(facts, [[T.camcolor, colorText(c)], [T.camsize, f.wide ? local((size ? size.split(",")[0] + ", " : "") + f.wide + " cm") : size], [T.campetals, f.petals],
+    if (c.wild) table(facts, [[T.camcolor, colorText(c)], [T.camsize, c.across && local(c.across) + " cm"], [T.campetals, c.petals], [T.camseason, monthsText(c.months)], [T.camscent2, c.scent && T.yes],
+      [T.camtall, c.tall && local(c.tall) + " m"], [T.camhigh, c.high && c.high + " m"], [T.camhome, homeText(c.range)]]);
+    else table(facts, [[T.camcolor, colorText(c)], [T.camsize, f.wide ? local((size ? size.split(",")[0] + ", " : "") + f.wide + " cm") : size], [T.campetals, f.petals],
       [T.camseason, c.season && upper(c.season.length > 1 ? T.camrange(T.camseasons[c.season[0]], T.camseasons[c.season[1]]) : T.camseasons[c.season])], [T.camscent2, c.scent && T.yes],
       [T.camgrowth, f.growth && f.growth.length && upper(f.growth.map(g => T.camgrows[g]).join(", "))], [T.camleaves, f.leaves && T.camleaves2],
       [T.camstrong, [f.hardy && T.camhardy, f.sun && T.camsun].filter(Boolean).join(", ")], [T.camspecies, speciesText(c.from)], [T.camsee, c.park && T.camsee2], [T.camstate, c.gone && c.gone !== "no" && T.camgone]]);
-    const origin = el("dl", null, "facts"), kin = camKin(c, f), parts = [el("h3", T.camstory), origin];
+    const origin = el("dl", null, "facts"), kin = camKin(c, f), parts = [el("h3", T.camstory)];
     table(origin, [[T.camby, f.by], [f.from && f.from.includes("\u00d7") ? T.camparents : T.camseed, bare(f.from)], [T.camsport, bare(f.sport)], [T.camsports, f.sports && f.sports.join(", ")],
       [T.camfirst, f.first], [T.camsince, c.year], [T.camland, T.camlands[c.land] || c.land], [T.cammean, mean && "\u201c" + mean + "\u201d"], [T.camprizes, f.prizes && f.prizes.join(", ")]]);
-    if (kin.length) { const r = el("div", null, "row"); r.append(...kin.map(camTile)); parts.push(el("p", T.camkin, "soft"), r); }
-    story.replaceChildren(...(origin.children.length ? parts : []));
+    if (origin.children.length) parts.push(origin);
+    if (kin.length) { const r = el("div", null, "row"); r.append(...kin.map(camTile)); parts.push(el("p", c.wild ? T.camchildren : T.camkin, "soft"), r); }
+    story.replaceChildren(...(origin.children.length || (c.wild && kin.length) ? parts : []));
   };
   fillFacts(c.text ? camFacts(c.text) : {}, c.mean);
   body.append(names, facts);
   // The months of flowering, from October to May.
-  const months = new Set([...(c.season || (group === "s" ? "e" : ""))].flatMap(x => ({ e: [0, 1, 2], m: [3, 4], l: [5, 6] })[x]));
+  const months = c.wild ? barMonths(c.months) : new Set([...(c.season || (group === "s" ? "e" : ""))].flatMap(x => ({ e: [0, 1, 2], m: [3, 4], l: [5, 6] })[x]));
   if (months.size) {
-    if (months.has(0) && months.has(5)) [3, 4].forEach(m => months.add(m));
+    if (!c.wild && months.has(0) && months.has(5)) [3, 4].forEach(m => months.add(m));
     const bar = el("div", null, "months");
     bar.append(...T.camletters.map((letter, m) => { const i = el("i", letter); if (months.has(m)) i.className = "on"; return i; }));
     bar.setAttribute("aria-hidden", "true");
@@ -329,10 +392,10 @@ async function drawCamellia() {
     body.append(el("h3", T.camform), how);
   }
   // Its kind of camellia, and how to grow it.
-  const [title, about, place, cold] = T.camkind[group], care = el("ul", null, "care");
+  const [title, plain, place, cold] = T.camkind[group], about = c.wild ? c[prefs.lang] || (/^[xy]$/.test(group) ? "" : plain) : plain, care = el("ul", null, "care");
   care.append(...[[T.camsoil, T.camsoil2], [T.camplace, place], [T.camwater, T.camwater2], [T.camprune, T.camprune2], [T.camcold, cold]].map(([name, words]) => { const li = el("li"); li.append(el("b", name + ". "), words); return li; }));
   const kind = el("section"), text = el("section"), species = ({ j: "camellia japonica", s: "camellia sasanqua", t: "camellia sinensis" })[group];
-  kind.append(el("h3", title), el("p", about, "text"));
+  if (about) kind.append(el("h3", c.wild ? T.camabout : title), el("p", about, "text"));
   if (species) loadGuide().then(() => { if (G.has(species)) kind.append(button(T.camguide, "quiet", () => openThing(G.get(species), "camellia"))); });
   body.append(story, kind, el("h3", T.camcare), care, text);
   await loadCamellias();
@@ -345,7 +408,7 @@ async function drawCamellia() {
   }
   const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
   link.href = registerPage(c); link.target = "_blank"; link.rel = "noopener";
-  credit.append(T.camcredit, link, ", CC BY 4.0.");
+  if (c.wild) credit.append(T.camwildcredit); else credit.append(T.camcredit, link, ", CC BY 4.0.");
   body.append(credit);
   card.append(media, body);
   const deckbox = el("div", null, "single");
@@ -354,8 +417,9 @@ async function drawCamellia() {
   box.replaceChildren(top, deckbox);
   // What was published about it, in English.
   const tell = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
+  if (c.wild) return;
   if (c.text) return tell(c.text);
-  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) { c.text = r.text || ""; c.mean = r.mean; } if (c.text && flower === c) { fillFacts(camFacts(c.text), c.mean); tell(c.text); } } } catch {}
+  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) for (const key of ["text", "mean", "ja", "year", "land", "gone"]) if (r[key]) c[key] = r[key]; if (flower === c) fillLatin(); if (c.text && flower === c) { fillFacts(camFacts(c.text), c.mean); tell(c.text); } } } catch {}
 }
 $("camsearch").oninput = () => { camWords = $("camsearch").value; drawCamellias(); toResults($("camgrid")); };
 $("camsearch").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };

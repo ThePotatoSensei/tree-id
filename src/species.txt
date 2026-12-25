@@ -1,0 +1,119 @@
+# Wild species of Camellia. Name, height, flower, months, altitude and places come from the Flora of China, volume 12 (2007),
+# for the species that grow there. The rest is common knowledge about well-known garden plants.
+# name|other names|colour|width of the flower in cm|petals|months|scented|height in m|altitude in m|places|about it in English|in Italian|pictures
+# Places: codes of countries, with Chinese provinces. Pictures: numbers on Commons, or number.type:licence:author on iNaturalist.
+# A ~ means that no flower is to be seen, so that the quiz leaves it out.
+chrysanthoides||y|4|9|12||1.5–5|100–800|CN: Guangxi|||613582466.jpg:by-nc:江国彬;53508034
+micrantha||y|1.5–2.5|6–8|12-1||2–3|100–400|CN: Guangxi|||770116111.jpg:by-nc-sa:YuHang Xue
+impressinervis||y|5|11–12|1-3||1.5–5|100–500|CN: Guangxi|Waxy yellow flowers above large leaves with deeply sunken veins, which give it its name.|Fiori gialli e cerosi sopra grandi foglie con le nervature molto incavate, da cui viene il nome.|91925534;751248513.jpg:by-nc:王學哲;112993469.jpeg:by-nc-nd:Sunnetchan;129783229~
+petelotii|chrysantha, nitidissima|y|5–6|10–14|11-2||1.5–5|100–900|CN: Guangxi; VN|The most famous yellow camellia: in China it's called the golden camellia. In gardens it's usually sold as C. nitidissima or C. chrysantha. Breeders have crossed it for decades to bring yellow into garden camellias.|La camelia gialla più famosa: in Cina la chiamano camelia dorata. Nei giardini si trova di solito come C. nitidissima o C. chrysantha. I vivaisti la incrociano da decenni per portare il giallo nelle camelie da giardino.|91906694;710219899.jpg:by-nc:Gaspard François;129421948;126005260
+euphlebia||y||7–9|12||2–5|100–500|CN: Guangxi; VN|Yellow flowers and very large leaves. Its name means "with fine veins".|Fiori gialli e foglie molto grandi. Il nome significa "dalle belle nervature".|41946260;91925532;41947240;41943539
+fascicularis||y|3.5–4.5|7–8|12||2–8|300–1800|CN: Yunnan|||394014613.jpeg:by-nc~:江国彬
+huana|liberofilamenta|y|3–3.5|7–9|2||1–3|600–800|CN: Guangxi, Guizhou|||459376503.jpeg:by-nc:hm;349122209.jpeg:by-nc:江国彬;766704224.jpg:by-nc:江国彬
+flavida||y||7–13|11-1||1–3.5|100–500|CN: Guangxi|||667686213.jpg:by-nc~:Stargazer
+indochinensis|limonia|y|1–3.5|8–9|12-1||1–4|100–400|CN: Guangxi; VN|||67278757;455072530.jpg:by-nc-nd:梨子;613582617.jpg:by-nc:江国彬
+pingguoensis||y|1.5–4.5|7–8|12-1||1–3|100–500|CN: Guangxi|||
+tachangensis|quinquelocularis|w|4–6|10–13|10-1||7–15|900–2300|CN: Chongqing, Guangxi, Guizhou, Sichuan, Yunnan|||450739334.jpeg:by-nc:江国彬
+grandibracteata||w|4–5|7–9|11||6–12|1700–1900|CN: Yunnan|||
+kwangsiensis||w||8–10|11-12||3–6|1500–1900|CN: Guangxi, Yunnan|||
+taliensis|irrawadiensis|w|5|7–10|10-11||2–8|1300–2700|CN: Yunnan; MM; TH|A close relative of the tea plant. In Yunnan its leaves are made into tea as well.|Parente stretta della pianta del tè. Nello Yunnan si fa il tè anche con le sue foglie.|150380593.jpg:by-nc:Colin Ogle;12732637;12732635
+crassicolumna|makuanica|w|4–5.5|9–12|11-12||5–15|1600–2500|CN: Guizhou, Yunnan|||
+gymnogyna|glaberrima|w|4|6–8|12-1||3–10|1000–1800|CN: Guangdong, Guangxi, Guizhou, Yunnan|||
+costata|kwangtungensis|w||6–8|1-2||3–10|700–1100|CN: Guangdong, Guangxi, Guizhou|||458032153.jpeg:by-nc:江国彬
+leptophylla||w||7–9|11-12||2–5|600–900|CN: Guangxi|||
+fangchengensis||w|2–3|5–7|11-12||3–5|200–400|CN: Guangxi|||
+ptilophylla||w|2.5–3|5–8|12||1–6|200–500|CN: Guangdong, Hunan|Called cocoa tea: its leaves contain theobromine, as cocoa does, and almost no caffeine.|Detta tè del cacao: le sue foglie contengono teobromina, come il cacao, e quasi niente caffeina.|
+sinensis|thea, bohea|w|2.5–3.5|6–8|10-2||1–9|100–2200|CN; TW; JP; KR; IN; LA; MM; TH; VN|All true tea, green, black and oolong, is made from its leaves. The small white flowers open in autumn and winter.|Tutto il vero tè, verde, nero e oolong, si fa con le sue foglie. I piccoli fiori bianchi si aprono in autunno e in inverno.|87086.jpg:by-nc-sa:Arthur Chapman;75816.jpg:by-nc-sa:Seongbin Im;2301171.JPG:by-nc:jrazanatsoa
+longipedicellata||w|4.5|9|12-2||1–2|200|CN: Guangxi|||633248375.jpg:by-nc:Guanning Liu
+hekouensis||w||7|11-12||3–4.5|300–500|CN: Yunnan|||
+gracilipes||w||7|11-12||1.8–3|100–300|CN: Guangxi; VN|||
+longissima||w||7–8|12||3.5–5|400–500|CN: Guangxi|||
+amplexifolia||y||5–6|5-6||4|1100|CN: Hainan|Tiny yellow flowers in early summer, and leaves that clasp the stem.|Minuscoli fiori gialli all'inizio dell'estate e foglie che abbracciano il ramo.|
+pilosperma||w|2–2.5|5–7|1-2||1–3|100–500|CN: Guangxi|||
+gilbertii||w||5–6|11-12||2||CN: Yunnan; VN|||
+parviflora||w|0.8–1|5–6|4-5||3|300–500|CN: Hainan|||
+xanthochroma|||1–1.2|6–8|7-8||2–4|100–200|CN: Hainan|||
+stuartiana||w||5–7|2-3||2–6|1500|CN: Yunnan|||
+forrestii||w|1.5–2.5|5–6|11-5||1–8|1200–3200|CN: Yunnan; VN|||622044451.jpg:by-nc:adam-morris05;355396938.jpeg:0:iNaturalist user;67089976~
+crassipes||w||5–6|2-3||1.5–12|900–2500|CN: Yunnan|||67012497;67012499~
+cuspidata||w|2–3|5–7|12-4||1–5|100–2200|CN|A slender shrub with small white flowers and copper young leaves. Crossed with C. saluenensis it gave the well-known 'Cornish Snow'.|Un arbusto snello con piccoli fiori bianchi e foglie giovani color rame. Incrociata con C. saluenensis ha dato la nota 'Cornish Snow'.|472212291.jpg:by-nc:JIN Pin-Tsen;128025651.jpeg:by-nc:MP Zhou;472212387.jpg:by-nc:JIN Pin-Tsen;351064860.jpg:by-nc:MP Zhou
+viridicalyx|||1–2||1-3||1–3|100–900|CN: Guangxi, Guizhou, Hunan|||770111839.jpg:by-nc-sa~:YuHang Xue
+glabricostata||w||5|1||1–5|200–300|CN: Guangxi; VN|||
+longicalyx||w|3–3.5|5|2-3||1–4|200–300|CN: Fujian, Guangxi|||
+synaptica|longicarpa|w|2–2.5|5–6|2-3||1–6|500–1700|CN: Hunan, Sichuan, Yunnan|||
+costei|dubia|w||5|2-3||1.5–5|400–1500|CN: Guangxi, Guizhou, Hubei, Hunan, Sichuan, Yunnan|||422216425.jpg:by-nc~:Stargazer
+tsaii||w|2.5|5|2-3||1–7.5|1500–2600|CN: Yunnan; MM; VN|Small white flowers on drooping branches, with narrow, shiny, wavy leaves.|Piccoli fiori bianchi su rami ricadenti, con foglie strette, lucide e ondulate.|176553741.jpeg:by-nc:Ben Cheah;187060339.jpg:by-nc:Nicolas Schwab;624122420.jpg:by-nc~:Libertad_Jiangtao
+lutchuensis||w||5–6|1-3|y|2–3|400–1400|CN: Guangxi; HK; TW; JP|One of the most strongly scented camellias. Many scented garden varieties descend from it.|Una delle camelie più profumate. Da lei discendono molte varietà profumate da giardino.|4226009.JPG:by-nc:Phil Bendle;64940687;64940630;67197886~
+rosthorniana|Cupido, Elina, buxifolia, lipoensis|w|1.2–1.5|5–7|2-3||1.5–3|600–1400|CN: Guangxi, Guizhou, Hubei, Hunan, Sichuan|In shops it's nearly always 'Cupido', also called 'Elina': a compact, upright form about 1.5 m tall, with pink buds and many small white flowers in spring. It's a good plant for a pot.|Nei vivai è quasi sempre 'Cupido', detta anche 'Elina': una forma compatta ed eretta, alta circa 1,5 m, con boccioli rosa e tanti piccoli fiori bianchi in primavera. È adatta al vaso.|342525262.jpeg:by-nc:zhangqianyi
+euryoides|nokoensis, theiformis|w|1.5|5|3-5||1–4|300–1500|CN: Fujian, Guangdong, Hunan, Jiangxi, Sichuan; TW|A small-leaved shrub with little white flowers. The plants of Taiwan are also called C. nokoensis.|Un arbusto a foglie piccole con fiorellini bianchi. Le piante di Taiwan sono dette anche C. nokoensis.|113174550.jpeg:by-nc:小铖/Smalltown;187060403.jpg:by-nc:Nicolas Schwab;474075471.jpeg:by:Cheng-Te Hsu
+trichoclada||w|2|5–6|11-12||1–2|200–800|CN: Fujian, Zhejiang|||653446494.jpg:by-nc:駿;382407727.jpeg:by-nc:魏伊宁;633214857.jpg:by-nc:yii
+fraterna||w|2.5–4|5–6|2-3|y|1–4|300–1100|CN: Anhui, Fujian, Henan, Jiangsu, Jiangxi, Zhejiang|Clusters of small flowers along the branches. It's a parent of many garden varieties with small flowers.|Grappoli di piccoli fiori lungo i rami. È tra i genitori di molte varietà da giardino a fiore piccolo.|529169570.jpg:by-nc:Lin, Zhanyi;620178430.jpg:by-nc:Guanning Liu;2247908;624880475.jpg:by-nc-nd:利刃
+transarisanensis|handelii|w|2.5|5–6|3||1.5–3|500|CN: Fujian, Guangxi, Guizhou, Hunan, Jiangxi, Yunnan; TW|A slender shrub with small leaves and small white flowers.|Un arbusto snello con foglie piccole e piccoli fiori bianchi.|347042137.jpeg:0:iNaturalist user;109804887.jpeg:by-nc:小铖/Smalltown;369670392.jpeg:by-nc:小铖/Smalltown
+tsingpienensis||w||5|10-12||2–6|800–1900|CN: Guangxi, Guizhou, Yunnan; VN|||
+cupiformis|||||1||3|1600|CN: Yunnan|||
+elongata||w|2–2.5|5–7|10-12||2–6|1000–1800|CN: Sichuan|||
+punctata||w||5–7|2||1–4|1500–2700|CN: Sichuan|||476417085.jpeg:by-nc:michael-ma
+lawii||w||5|2-3||1–3|1000|CN: Guizhou, Hubei, Sichuan|||
+villicarpa||w|1–1.5|5|2-3||2–4|900–1100|CN: Sichuan|||
+assimiloides||w||5–8|12||3–8|800|CN: Guangdong, Hunan|||
+candida||w||5–6|11||1–5|100–200|CN: Yunnan|||770114051.jpg:by-nc-sa:YuHang Xue
+caudata|assimilis, axillaris|w||5–7|10-1||2–8|400–1400|CN; TW; IN; MM; NP; VN|||474075388.jpeg:by:Cheng-Te Hsu;456950898.jpeg:by-nc:alanyip;112597500.jpg:by:Toby Y
+salicifolia||w||5–6|11||3–6|300–800|CN: Fujian, Guangdong, Guangxi, Jiangxi; HK; TW|Its name means "with willow leaves": they are long, narrow and softly hairy.|Il nome significa "a foglie di salice": sono lunghe, strette e coperte di peluria morbida.|474075318.jpeg:by:Cheng-Te Hsu;270078566.jpeg:by-nc:Grace Jan;357171224.jpeg:by-nc:羅元甫;469243861.jpg:by-nc:Ocean Fleskes
+melliana||w|1.5|5–6|3-4||1–1.7|400–700|CN: Guangdong|||109718012.jpeg:by-nc:小铖/Smalltown;347086197.jpg:by-nc:桃子
+cordifolia||w||5–7|11-1||1–8|300–1700|CN: Fujian, Guangdong, Guangxi, Guizhou, Hunan, Jiangxi, Yunnan|||152288988.jpeg:by-nc:小铖/Smalltown
+pubifurfuracea||w||5–7|10-11||2–5|600–800|CN: Guangxi|||
+yunnanensis|henryana|w|3–5|7–12|11-3||1–5|1100–3200|CN: Guizhou, Sichuan, Yunnan|White flowers with a broad brush of yellow stamens, on a shrub from the mountains of south-west China.|Fiori bianchi con un ampio pennello di stami gialli, su un arbusto delle montagne della Cina sud-occidentale.|344152928.jpg:by-nc-nd:James Gaither;91921155;2156649.JPG:by-nc:Phil Bendle;30162184
+tenii||w|1.5|6–7|10-11||1–3|400–1500|CN: Yunnan|||
+szechuanensis||w|4–5|6–8|1-3||1–4|1200–1800|CN: Sichuan|||
+paucipunctata||w||6–7|12-1||6–12|300|CN: Hainan|||
+gaudichaudii|||||12-1||3–5||CN: Guangxi, Hainan; VN|||
+granthamiana|albogigas|w|10–14|8–10|12-1||3–9|100–300|CN: Guangdong; HK|It has some of the largest flowers of all wild camellias. It was discovered in Hong Kong in 1955 and is named after the governor of that time.|Ha fiori tra i più grandi di tutte le camelie selvatiche. Fu scoperta a Hong Kong nel 1955 e porta il nome del governatore di allora.|153484025;8952033;2380761~
+crapnelliana||w|4–10|6–8|12-1||2–10|100–800|CN: Fujian, Guangdong, Guangxi, Jiangxi, Zhejiang; HK|A small tree with smooth rust-coloured bark, large white flowers, and round fruits up to 12 cm wide.|Un alberello con la corteccia liscia color ruggine, grandi fiori bianchi e frutti rotondi larghi fino a 12 cm.|336222468.jpg:by-nc-nd:James Gaither;336214309.jpeg:0:iNaturalist user;2422544~;6629614.jpeg:by-nc-nd~:Sunnetchan
+furfuracea||w|2–3.5|7–10|11-12||2–7|100–1000|CN: Fujian, Guangdong, Guangxi, Hainan, Hunan, Jiangxi; TW; LA; VN|||246675138.jpeg:by-nc:H.T.Cheng;101708757.jpeg:by-nc:H.T.Cheng;650631649.jpg:by-nc~:ctt24000
+wardii||w|3.5–4.5|6–8|11-12||2–6|400–2600|CN: Yunnan; MM|||
+szemaoensis||w||7|2-3||2–5|700–2000|CN: Yunnan|||
+pachyandra||w||5|4||5–12|1400–1900|CN: Yunnan|||
+mileensis||w|2–3|7–8|3||2|1100–1300|CN: Yunnan|||
+pubipetala||y|5–6|9–13|1-2||1.5–5.5|200–400|CN: Guangxi|||667692332.jpg:by-nc~:Stargazer
+luteoflora||y|1–1.8|7–9|10-11||1.2–5.5|900–1100|CN: Guizhou|||
+tuberculata|chungkingensis|w|4|7–8|11-12||1–5|500–800|CN: Guizhou, Sichuan|||621435218.jpg:by-nc:通通
+pyxidiacea||w|5–6|6–8|11-12||2–5|700–1200|CN: Guizhou, Yunnan|||766276896.jpg:by-nc~:江国彬
+anlungensis||w|4–5|9–10|11-12||2–5|400–1300|CN: Guangxi, Guizhou, Yunnan|||
+ilicifolia||w||5–6|12-1||2–10|700–1300|CN: Guizhou|||462064731.jpeg:by-nc~:江国彬
+rhytidocarpa|lipingensis|w|2.5–4|5–6|11||3–10|500–1500|CN: Guangxi, Guizhou, Hunan|||107498643.jpg:by-nc:roby
+parvimuricata||w|3|7|12-2||1.5–3|500–1100|CN: Chongqing, Guizhou, Hubei, Hunan|||
+hongkongensis||r||6–7|12-1||2–10|200–300|CN: Guangdong; HK|The only camellia with red flowers that grows wild in Hong Kong.|L'unica camelia a fiori rossi che cresce selvatica a Hong Kong.|145438360;246678333.jpeg:by-nc:H.T.Cheng;145438366;7519479
+azalea|changii|r|8–10|6–9|||1–2.5|100–500|CN: Guangdong|It flowers in summer too, and on and off through most of the year, unlike nearly all other camellias. That's why breeders cross it so much. In the wild it's very rare.|Fiorisce anche d'estate, a più riprese per gran parte dell'anno, al contrario di quasi tutte le altre camelie. Per questo i vivaisti la incrociano così tanto. In natura è molto rara.|595504351.jpg:by-nc:Zhuo-Ni Chen;168182989.jpg:by-nc:Helena WANG;346202763.jpeg:by-nc-nd:Sunnetchan;458776158.jpg:by-nc:Cuifen Pui
+subintegra||p|5–8|5–7|11-12||3–8|700–1100|CN: Guangdong, Hunan, Jiangxi|||
+chekiangoleosa||r|7–10|6–8|11-12||3–8|500–1300|CN: Anhui, Fujian, Hunan, Jiangxi, Zhejiang|Grown in eastern China for the oil in its seeds. The large round fruits turn red like apples.|Coltivata nella Cina orientale per l'olio dei suoi semi. I grandi frutti rotondi diventano rossi come mele.|476981570.jpeg:by-nc:李博恒;620208492.jpg:by-nc:Guanning Liu;710226811.jpg:by-nc~:Guanning Liu;348880272.jpg:by-nc:cbiele413
+japonica||r|6–10|6–7|1-3||1.5–6|300–1100|CN: Shandong, Zhejiang; TW; JP; KR|||114800079.jpg:by-nc:Bruno Uehara;250980259.jpg:by-nc:jessie-diver;348658060.jpg:by-nc:JODY HSIEH;52826439.png:by-nc~:onidiras-iNaturalist
+semiserrata||r|6–8|6–8|1-3||7–15|200–800|CN: Guangdong, Guangxi|A tree of southern China with bright red flowers and large round red fruits. Its seeds give oil.|Un albero della Cina meridionale con fiori rosso vivo e grandi frutti rossi e rotondi. Dai semi si ricava olio.|244639542.jpeg:by-nc:michael-ma;191471411.jpeg:by-nc:小铖/Smalltown;467591782.jpg:by-nc:桃子;422557748.jpeg:by-nc~:zhangyuhong
+edithae||r|5–6|5–6|1-3||2–7|200–1000|CN: Fujian, Guangdong, Jiangxi|Pink to red flowers, and leaves with a heart-shaped base and deeply sunken veins.|Fiori dal rosa al rosso e foglie con la base a cuore e le nervature molto incavate.|188247514.jpeg:by-nc~:Yao Li
+saluenensis||p|3|5–7|1-3||1–4|1200–2800|CN: Guizhou, Sichuan, Yunnan|Crossed with C. japonica in Cornwall in the 1920s, it gave the williamsii camellias, which flower for months.|Incrociata con C. japonica in Cornovaglia negli anni Venti, ha dato le camelie williamsii, che fioriscono per mesi.|196947005;456722071.jpg:by:Daniel Cahen;58920281.jpeg:by-nc:jaimebraschi
+pitardii||p|5–6|5–6|12-3||3–7|500–2500|CN: Guangxi, Guizhou, Hubei, Hunan, Sichuan, Yunnan|Close to C. reticulata, but smaller. Many compact garden varieties descend from it.|Vicina a C. reticulata, ma più piccola. Da lei discendono molte varietà compatte da giardino.|349121728.jpeg:by-nc:江国彬;479221006.jpeg:by-nc:江国彬;479225416.jpeg:by-nc:江国彬
+reticulata||p|7–10|5–7|1-3||4–15|1000–3200|CN: Guizhou, Sichuan, Yunnan|||613574879.jpg:by-nc:江国彬;10464834.jpg:by:Jon Sullivan;616655016.jpg:by-nc:VideosConchyta
+polyodonta||r|5–6|6–7|1-2||3–8|500–1000|CN: Guangdong, Guangxi, Hunan|Its name means "with many teeth", after the finely toothed edge of the leaves.|Il nome significa "dai molti denti", per il bordo finemente dentato delle foglie.|485804401.jpeg:by-nc:Lin, Zhanyi;622555461.jpg:by-nc:Guanning Liu;67215268~
+mairei||d|4–6|7–9|12-2||2–8|400–1800|CN: Guangdong, Guangxi, Guizhou, Hunan, Sichuan, Yunnan|||455853373.jpeg:by-nc:江国彬;455853424.jpeg:by-nc~:江国彬;157327336~
+grijsii|yuhsienensis, odorata|w|3–5|5–6|1-3|y|1–4|100–1500|CN|White scented flowers with notched petals. The plants sold as C. yuhsienensis, prized for their scent, are now counted here.|Fiori bianchi e profumati con i petali intagliati. Le piante vendute come C. yuhsienensis, apprezzate per il profumo, oggi sono contate qui.|754129586.jpg:by-nc:leekelai;22657435;17140369.jpeg:by-nc:Yao Li;705165358.jpg:by-nc:小铖/Smalltown
+fluviatilis|stenophylla|w|1.5–6|5–6|10-2||1.5–3.5|100–500|CN: Guangdong, Guangxi, Hainan; IN; MM|||67089962~;67089974~
+drupifera|vietnamensis, gauchowensis|w|6–7.5|5–8|12-1||2–8|100–700|CN: Guangdong, Guangxi, Hainan; VN|Grown in Vietnam and southern China for the oil in its seeds. C. vietnamensis is another name for it.|Coltivata in Vietnam e nella Cina meridionale per l'olio dei suoi semi. C. vietnamensis è un altro suo nome.|590990939.jpg:by-nc:好记性;595753073.jpg:by-nc:江国彬;29385518.jpeg:by-nc:Jacob Martin
+oleifera||w|4–6|5–7|12-1||1–5|500–1800|CN; LA; MM; VN|The main source of camellia oil, which is used for cooking in China. It's also one of the hardiest camellias, so breeders use it for varieties that stand more frost.|La fonte principale dell'olio di camelia, che in Cina si usa in cucina. È anche una delle camelie più resistenti al freddo, e i vivaisti la usano per ottenere varietà che reggono più gelo.|91386304.jpeg:by-nc:MP Zhou;248218641.jpg:by-nc:Stargazer;173685150.jpeg:0~:葉子;94337816.jpeg:by-nc~:MP Zhou
+kissii|kissi|w|2–3|5–8|11-12|y|1.5–5|300–2000|CN: Guangdong, Guangxi, Hainan, Yunnan; NP; BT; IN; MM; TH; LA; KH; VN|One of the most widespread wild camellias, from Nepal to Vietnam, with small scented flowers.|Una delle camelie selvatiche più diffuse, dal Nepal al Vietnam, con piccoli fiori profumati.|91921122;48370643.jpeg:by-nc-sa:James Ojascastro;12728876.jpg:by-nc:jennyshi
+brevistyla|tenuiflora, puniceiflora|w|1.5–2.5|5–7|10-12||1–3.5|200–1100|CN; TW|In Taiwan the oil from its small seeds is prized for cooking.|A Taiwan l'olio dei suoi piccoli semi è molto apprezzato in cucina.|168024418.jpg:by-nc:Han-Ting Liu;205032932.jpeg:by-nc:山羌;595486618.jpg:by-nc:Xing-Xing Tang
+transnokoensis|lutchuensis, Mount Noko camellia|w|3–4||2-3|y|2.5–4||TW|A slender upright shrub with clusters of small scented flowers that open from pink buds, and copper young leaves. It has the Award of Garden Merit of the British Royal Horticultural Society. Botanists now count it as C. lutchuensis.|Un arbusto snello ed eretto, con grappoli di piccoli fiori profumati che si aprono da boccioli rosa e foglie giovani color rame. Ha il premio Award of Garden Merit della Royal Horticultural Society britannica. I botanici oggi la considerano C. lutchuensis.|91908473;67246343~;65127568~
+minutiflora|lutchuensis var. minutiflora|w|||1-2|y|||CN: Guangxi; HK|Tiny flowers, white with some pink, along arching branches. Botanists count it as a variety of C. lutchuensis.|Fiori minuscoli, bianchi con un po' di rosa, lungo rami arcuati. I botanici la considerano una varietà di C. lutchuensis.|265936469.jpeg:by-nc:龙栩川;157319745;623941942.jpg:by-nc:blackdogto
+nitidissima|chrysantha, petelotii|y|5–6|10–14|11-2||1.5–5|100–900|CN: Guangxi; VN|The name under which the golden camellia is usually sold. Botanists now count it as C. petelotii.|Il nome con cui si vende di solito la camelia dorata. I botanici oggi la considerano C. petelotii.|91925537;61492703.jpeg:by-nc:manassas;61492694.jpeg:by-nc:manassas
+formosensis||w|||||||TW|The wild tea of Taiwan's mountain forests.|Il tè selvatico delle foreste di montagna di Taiwan.|28421449.jpeg:0:葉子;176637643.jpeg:by-nc:lecanorchis;28421461.jpeg:0~:葉子
+assamica|sinensis var. assamica|w|||||||CN: Yunnan; IN; MM; LA; TH; VN|The large-leaved tea plant of Assam and Yunnan, counted as a variety of C. sinensis. Many strong black teas come from it.|La pianta del tè a foglia grande dell'Assam e dello Yunnan, considerata una varietà di C. sinensis. Molti tè neri forti vengono da lei.|236727526.jpg:by-nc:catiscat;147710252.jpg:by-nc:SoggyBottom;765797748.jpg:by-nc~:radtklau
+sasanqua||w|||10-12|y|||JP|||103517792.jpg:by-nc:macstap;41945282;41944857;25027726
+rusticana||r|||||||JP|||402522944.jpeg:by-nc:Fabian A. Boetzl;6562232;6499154
+rosiflora||p||||||||A low arching shrub with small pink flowers, grown in gardens since the 19th century.|Un arbusto basso e arcuato con piccoli fiori rosa, coltivato nei giardini dall'Ottocento.|155693302;155693798;155693882
+amplexicaulis||r|||||||VN|In Vietnam its branches with red buds decorate homes at the lunar New Year. The name says that the base of the leaf clasps the stem.|In Vietnam i suoi rami con i boccioli rossi decorano le case per il Capodanno lunare. Il nome dice che la base della foglia abbraccia il ramo.|259793413.jpg:by-nc:leung-;395918319.jpeg:by-nc:Mathew Wan;613627723.jpg:by-nc:lichiehchung;110578019.jpeg:by-sa:Hungda
+hengchunensis|brevistyla|w|||||||TW|It grows wild only near Hengchun, at the southern tip of Taiwan. The Flora of China counts it as C. brevistyla.|Cresce selvatica solo vicino a Hengchun, sulla punta meridionale di Taiwan. La Flora of China la considera C. brevistyla.|30577294.jpg:by-nc:limlee;109727272.jpeg:0:葉子;108284286.jpg:by-nc:Mei-lien Hsu;775778183.jpg:by-nc:symlpocos
+flava||y|||||||VN|A yellow camellia from northern Vietnam.|Una camelia gialla del Vietnam del nord.|194143226;194143213
+tonkinensis||y|||||||VN|A yellow camellia from northern Vietnam.|Una camelia gialla del Vietnam del nord.|310620378.jpeg:by-nc:Son;310620376.jpeg:by-nc:Son;310620365.jpeg:by-nc:Son
+hakodae||y|||||||VN|A yellow camellia from northern Vietnam with very large leaves.|Una camelia gialla del Vietnam del nord con foglie molto grandi.|608638296.jpg:by-nc~:tuirnee
+cattienensis||r|||||||VN|||612093398.jpg:by-nc:VIETNATURE
+bugiamapensis||y|||||||VN|||593333078.jpg:by-nc:Khoi Thomas Tran
+yokdonensis||p|||||||VN|||453305560.jpg:by-nc:Vncreatures;454613038.jpeg:by-nc:Vncreatures
+chuongtsoensis||y|||||||CN: Guangxi|||697343483.jpg:by-nc:郭伯川

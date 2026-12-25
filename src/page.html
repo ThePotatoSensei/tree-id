@@ -223,12 +223,14 @@ body.playing .tabs { display:none; }
 .filters { display:flex; gap:8px; margin:12px -16px 0; padding:3px 16px; overflow-x:auto; scrollbar-width:none; } .filters::-webkit-scrollbar { display:none; }
 .letters { position:sticky; z-index:3; top:calc(64px + env(safe-area-inset-top)); display:flex; gap:2px; margin:10px -16px 0; padding:4px 12px; overflow-x:auto; scrollbar-width:none; background:var(--bg); } .letters::-webkit-scrollbar { display:none; }
 .letters button { flex:1 0 34px; min-height:40px; padding:0; border:0; background:none; color:var(--main); font-size:16px; font-weight:700; }
-.grid .letter { grid-column:1/-1; margin:8px 0 -4px; font:700 24px/1.2 var(--serif); scroll-margin-top:calc(118px + env(safe-area-inset-top)); }
+.letter { margin:20px 0 0; } .grid .letter { margin:8px 0 -4px; } .letter { grid-column:1/-1; font:700 24px/1.2 var(--serif); scroll-margin-top:calc(118px + env(safe-area-inset-top)); }
 .filters button { flex:none; min-height:44px; padding:6px 15px; border:1px solid var(--line); border-radius:22px; background:var(--card); color:var(--ink); font-size:16px; font-weight:500; }
 .filters button[aria-pressed=true] { background:var(--main); border-color:var(--main); color:var(--onmain); font-weight:600; }
 /* ---- Camellias ---- */
 .filters .art { display:flex; align-items:center; gap:8px; padding-left:10px; }
 .filters .art i { width:24px; height:24px; border-radius:50%; border:1px solid rgba(0,0,0,.25); } .filters .art img { width:32px; height:32px; margin:-3px 0; }
+.block { grid-auto-rows:var(--row); } .letter + .block { margin-top:12px; } .block .find { height:100%; overflow:hidden; } .block img { flex:none; }
+.block .n { flex:none; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; } .block .d { flex:1 1 0; min-height:0; margin-bottom:11px; padding-bottom:0; overflow:hidden; }
 .find .drawn { padding:14%; object-fit:contain; } .hero .drawn { padding:12%; object-fit:contain; } .row .find .d { display:none; }
 .single .tree { width:100%; } .single .body > .soft { margin-top:16px; font-size:15px; } .camform img { width:104px; height:104px; } #camgrid section { margin-top:28px; } #camgrid section h2 { font:700 24px/1.2 var(--serif); }
 .months { display:grid; grid-template-columns:repeat(8,1fr); gap:4px; margin:10px 0 6px; } .months i { padding:9px 0; border-radius:8px; background:var(--empty); color:var(--soft); font-style:normal; font-size:15px; font-weight:600; text-align:center; } .months .on { background:var(--main); color:var(--onmain); }
@@ -1171,12 +1173,13 @@ async function drawGuide() {
   if (!picking && !words && filter === "all") {
     box.prepend(camCard());
     // The camellias are the next page of many: their list and first pictures load now.
-    if (!CAM.size) setTimeout(() => loadCamellias().then(() => { for (const c of camSort([...CAM.values()]).slice(0, 10)) if (c.photos[0]) warm(c.photos[0].small); }), 1500);
+    if (!CAM.size) setTimeout(() => loadCamellias().then(() => { for (const c of camSorted.filter(c => c.photos.length).slice(0, 12)) warm(c.photos[0].small); }), 1500);
   }
   // A name can also be a variety of camellia.
   if (!picking && words.length > 2) {
     const kinds = el("div", null, "grid"), typed = $("search").value, fill = () => {
-      const some = camSort(camMatches(typed));
+      let some = camMatches(typed);
+      if (!some.length && !list.length) some = camGuess(typed);
       if (!some.length || $("search").value !== typed) return;
       kinds.append(el("h2", T.camkinds, "letter"), ...some.slice(0, 6).map(camTile));
       if (some.length > 6) kinds.after(button(T.camallof(some.length), "wide", () => { camWords = typed; places.camellias = 0; go("camellias"); }));

@@ -564,13 +564,19 @@ def first_photos(slot):
     return [entry["files"][slot][0] for entry in ranked if entry["files"][slot]]
 
 
+def flower_files():
+    """The numbers of the pictures on Commons, for every camellia that has any."""
+    files = [[file for file in entry["files"] if isinstance(file, str)] for entry in [*WILD, *CAMELLIAS]]
+    return [numbers for numbers in files if numbers]
+
+
 def main_photos():
     """The first picture of every tree and camellia, for the lists. The most useful ones come first."""
-    camellias = [entry["files"][0] for entry in CAMELLIAS if entry["files"]]
+    camellias = [files[0] for files in flower_files()]
     main = [*first_photos("leaf"), *camellias, *first_photos("tree"), *first_photos("fruit"), *first_photos("bark")]
     if KEEP != WORK:                # on a disk there's room for the others too
         main += [n for entry in GUIDE.values() for files in entry["files"].values() for n in files[1:]]
-        main += [n for entry in CAMELLIAS for n in entry["files"][1:]]
+        main += [n for files in flower_files() for n in files[1:]]
     return list(dict.fromkeys(main))
 
 
@@ -644,7 +650,7 @@ def guide_photos():
     """What Commons says about the pictures of the guide. It's asked once a week, and the
     answers are kept in the temporary folder, so a restart doesn't ask it all again."""
     wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
-    wanted |= {number for entry in CAMELLIAS for number in entry["files"]}
+    wanted |= {number for files in flower_files() for number in files}
     notes, week = PHOTO_FOLDER / "about.json", 7 * 86400
     if not album["asked"]:
         try:
@@ -694,8 +700,8 @@ def guide_answer():
 
 # --- Camellias -------------------------------------------------------------------
 # 830 varieties come with the app: those with a free picture, and those in the Camellia Park of
-# Locarno. About 1,200 more are added as soon as the international register is loaded: the garden
-# varieties that it has a photograph of. All the others are found by searching.
+# Locarno. So do the wild species. All others, about 23,000, are added as soon as the international
+# register is loaded: for the list only their name, species and what the flower looks like.
 
 def read_camellias(text):
     fields = ("id", "name", "also", "from", "ja", "year", "land", "color", "second", "pattern", "form", "size",
@@ -709,26 +715,157 @@ def read_camellias(text):
     return camellias
 
 
+def read_wild(text):
+    """The wild species. Their pictures come from Commons, "12", and from iNaturalist, "12.jpg:by-nc:Name"."""
+    fields = ("name", "also", "color", "wide", "petals", "months", "scent", "tall", "high", "range", "en", "it", "files")
+    wild = []
+    for line in text.splitlines():
+        if line and line[0] != "#":
+            entry = dict(zip(fields, line.split("|"), strict=True))
+            files = [file for file in entry.pop("files").split(";") if file]
+            wild.append({"id": "w-" + entry["name"], **{k: v for k, v in entry.items() if v}, "from": entry["name"],
+                         "wild": 1, "form": "1", "files": [file.rstrip("~") if file.rstrip("~").isdigit() else wild_photo(file) for file in files]})
+            NO_FLOWER.update(file[:-1] for file in files if file[-1] == "~")
+    return wild
+
+
+def wild_photo(file):
+    number, _, rest = file.partition(".")
+    kind, licence, author = rest.split(":", 2)
+    leaves = {"scan": 1} if licence.endswith("~") else {}          # no flower to see: not for the quiz
+    licence = licence.rstrip("~")
+    base = "https://inaturalist-open-data.s3.amazonaws.com/photos/%s/%%s.%s" % (number, kind)
+    WILD_PICTURES.update({"i%s%s" % (number, size[0]): base % size for size in ("small", "medium", "large")})
+    return {"id": "i" + number, "small": "/flower/i%sm" % number, "medium": "/flower/i%sl" % number, "large": "/flower/i%sl" % number,
+            "far": base % "medium",
+            "credit": "%s, %s, iNaturalist" % (author, "CC0" if licence == "0" else "CC " + licence.upper()),
+            "page": "https://www.inaturalist.org/photos/" + number, **leaves}
+
+
+WILD_PICTURES, NO_FLOWER = {}, set()       # the second: numbers on Commons
+
+
 def camellia_answer():
     """The varieties in the list, compressed, and a mark that changes with them."""
     with album["lock"]:
         photos = guide_photos()
         if not album["camellias"]:
             rows = []
-            for entry in CAMELLIAS:
-                found = [dict(photos[n]) for n in entry["files"] if n in photos]
-                for photo in found if KEEP != WORK else found[:1] if found and entry["files"][0] in photos else []:
-                    photo["small"] = "/photo/" + photo["id"]
-                rows.append({**{k: v for k, v in entry.items() if v and k != "files"}, "photos": found})
-            plain = json.dumps(rows + register.more(), ensure_ascii=False, separators=(",", ":")).encode()
+            for entry in [*CAMELLIAS, *WILD]:
+                found = [dict(photos.get(file, {}) if isinstance(file, str) else file) for file in entry["files"]]
+                for photo in found if KEEP != WORK else found[:1]:
+                    if photo and "page" in photo and photo["id"] in photos:
+                        photo["small"] = "/photo/" + photo["id"]
+                for photo in found:
+                    if photo.get("id") in NO_FLOWER:
+                        photo["scan"] = 1
+                rows.append({**{k: v for k, v in entry.items() if v and k != "files"}, "photos": [photo for photo in found if photo]})
+            plain = json.dumps({"ours": rows, **register.table_of_others()}, ensure_ascii=False, separators=(",", ":")).encode()
             album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
         return album["camellias"]
+
+
+@lru_cache(1)
+def our_numbers():
+    return {entry["id"] for entry in CAMELLIAS}
 
 
 def simple(name):
     """Without accents, capitals, spaces and punctuation, so that a name is found however it's typed."""
     plain = unicodedata.normalize("NFD", name.casefold())
     return "".join(c for c in plain if c.isalnum())
+
+
+# Reads colour, form, size and season out of the register's English descriptions.
+FLOWER_COLORS = dict(pair.split(":") for pair in (
+    "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r"
+    "|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p"
+    "|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l"
+    "|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l"
+    "|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r"
+    "|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r"
+    "|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p").split("|"))
+
+
+def pattern(text, flags=re.I):
+    return re.compile(text, flags | re.ASCII)
+
+
+FLOWER = {
+    "source": pattern(r"^[^:]{0,220}?(?:p\.\s?\d+|\d{4}|pl\.\s?\d+)[^:]{0,80}:\s"),
+    "quoted": pattern(r"(^|[^A-Za-z])'[A-Z][^']*(?:'s [^']*)?'", 0),
+    "plate": pattern(r"colou?r (?:plate|photo)[^.]*\.?"),
+    "chart": pattern(r"R\.?H\.?S\.?[^.;,)]*[\d.]+[A-D]?", 0),
+    "parent": pattern(r"\b(?:seedling|cross|sport|mutation|mutant|hybrid|derived|raised)\s+(?:of|from|between)\s+[^,.;:]*"),
+    "person": pattern(r"(?:\b[A-Z][\w'-]+\s+)+[A-Z][\w'-]+", 0),
+    "rose": pattern(r"rose[\s-]+(?:form|double|shaped)"),
+    "formal": pattern(r"form(?:al)?[\s-]+double"),
+    "end": pattern(r"([.;])\s+"),
+    "others": pattern(r"\b(synonym|orthographic|sports?:|there is also|see also|also a variegated|different reading|erroneous)"),
+    "parts": pattern(r"(?:\b(?!with\b|and\b|has\b|have\b)[\w-]+\s+){0,3}\b(?:stamens?|filaments?|anthers?|leaves|leaf|foliage|growth"
+                     r"|buds?|style|pistil|stem|petaloids?|calyx|sepals?|veins?|veining|bark|bush|berr\w+)\b"
+                     r"(?:\s+(?:is|are|with|of|have|has|and)\s+(?:[\w-]+[\s,]*){0,4})?"),
+    "color": pattern(r"\b(" + "|".join(name.replace(" ", r"[\s-]+") for name in FLOWER_COLORS) + r")\b"),
+    "pale": pattern(r"\b(pale|light|soft|delicate|faint\w*|blush)[\s,-]+(\w+[\s-]+)?$"),
+    "deep": pattern(r"\b(dark|deep|black\w*)[\s,-]+(\w+[\s-]+)?$"),
+    "striped": pattern(r"\b(strip|streak|fleck|speckl|dash|lined|pencil)"),
+    "edged": pattern(r"\b(border|margin|edge|picotee|rim|fring)\w*\s+(?:\w+\s+){0,2}(?:in |of |with )?"
+                     r"(?:white|pink|red|rose|deep|pale|dark|crimson)|(?:white|pink|red|rose)\s+(?:border|margin|edge|picotee|rim)"),
+    "blotched": pattern(r"\b(blotch|splash|marbl|spott|moir|mottl)|variegated (?:with |by )?(?:white|red|pink|rose)"
+                        r"|(?:white|red|pink|rose) variegat"),
+    "wide": pattern(r"(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?"
+                    r"(?:diameter|across|dia\b|diam|wide|in width|x\s*\d+(?:[.,]\d+)?\s*cm\.?\s*(?:deep|in depth|high))"),
+    "size": pattern(r"\b(very large|large|medium|small|miniature)\b(?:\s*(?:to|-)\s*(?:very )?\w+)?[\s,-]*(?:sized?|flower\w*|bloom\w*"
+                    r"|FORMAL|ROSEFORM|semi|single|double|peony|anemone"
+                    r"|(?:\w+[\s,]+){0,3}(?:pink|red|white|rose|crimson|scarlet|flower|bloom)\w*)"),
+    "season": pattern(r"\b(very early|early|mid[\s-]*season|late|very late)\b(?:\s*(?:to|-|and)\s*(?:the\s+)?"
+                      r"(very late|late|mid[\s-]*season|early))?"),
+    "scent": pattern(r"\b(fragran|scent|perfum)"),
+    "noscent": pattern(r"(?:no|not|without|lacks?|slight\w*|faint\w*)\s+(?:\w+\s+)?(?:fragran|scent|perfum)|unscented"),
+}
+FLOWER_FORMS = [(pattern(r"\b(?:" + words + ")"), form) for words, form in (
+    ("FORMAL|imbricat", "f"), ("ROSEFORM", "r"), (r"incomplete[\s-]+double|semi[\s-]*double", "s"),
+    (r"paeony|peony|paeoni\w*|informal double|elegans form", "p"), (r"anemon\w*", "a"), ("single", "1"),
+    ("tubular|trumpet|wabisuke", "1"), ("double", "d"))]
+
+
+def flower_facts(text, name):
+    """Colour, second colour, pattern, form, size, season (two places) and scent, one letter each or "-"."""
+    look = FLOWER
+    text = " " + " ".join(re.sub("[\u2018\u2019\u00b4`]", "'", text).split())
+    text = look["source"].sub(" ", text, count=1)
+    text = look["chart"].sub(" ", look["plate"].sub(" ", look["quoted"].sub(r"\1 X ", text)))
+    text = look["person"].sub(" X ", look["parent"].sub(" # ", text))
+    text = look["formal"].sub("FORMAL", look["rose"].sub("ROSEFORM", text))
+    parts = [part for part in look["end"].sub("\\1\n", text).split("\n") if not look["others"].search(part)]
+    body = " ".join(look["parts"].sub(" # ", part) for part in parts)
+    colors = []
+    for found in look["color"].finditer(body):
+        color, before = FLOWER_COLORS[re.sub(r"[\s-]+", " ", found[1].lower())], body[max(0, found.start() - 24):found.start()]
+        if color == "p" and look["pale"].search(before):
+            color = "l"
+        if color == "r" and look["deep"].search(before):
+            color = "d"
+        if not colors or colors[-1] != color:
+            colors.append(color)
+        if len(colors) > 3:
+            break
+    kind = "s" if look["striped"].search(body) else "e" if look["edged"].search(body) else \
+        "b" if look["blotched"].search(body) or "variegat" in name.lower() else ""
+    forms = [(found.start(), n, form) for n, (words, form) in enumerate(FLOWER_FORMS) if (found := words.search(body))]
+    size, wide = "", look["wide"].search(text)
+    if wide and not re.search("leaf|leaves", text[max(0, wide.start() - 45):wide.start()], re.I):
+        across = [float(number.replace(",", ".")) for number in wide.groups() if number]
+        across = sum(across) / len(across)
+        size = next((letter for limit, letter in ((6, "m"), (7.5, "s"), (10, "M"), (12.5, "L"), (25, "V")) if across < limit), "")
+    if not size and (found := look["size"].search(body)):
+        size = {"very large": "V", "large": "L", "medium": "M", "small": "s", "miniature": "m"}[found[1].lower()]
+    when = look["season"].search(" ".join(part for part in parts if re.search("bloom|flower|season", part, re.I)))
+    season = "".join(dict.fromkeys("e" if "early" in word.lower() else "l" if "late" in word.lower() else "m"
+                                   for word in when.groups() if word)) if when else ""
+    scent = look["scent"].search(body) and not look["noscent"].search(body)
+    return "".join(letter or "-" for letter in (colors[0] if colors else "", colors[1] if kind and len(colors) > 1 else "", kind,
+                                                min(forms)[2] if forms else "", size, season[:1], season[1:], "y" if scent else ""))
 
 
 class Register:
@@ -758,15 +895,25 @@ class Register:
         self.places = {row[0]: place for place, row in enumerate(rows)}
         self.names, self.rows = names, rows
         album["camellias"] = None
-        ours = {entry["id"] for entry in CAMELLIAS}
-        self.others = [{k: v for k, v in zip(self.FIELDS, row) if v} for row in rows
-                       if row[10] and "Ornamental" in row[9] and row[0] not in ours]
-        flowers.enlist([(row["id"], row["name"]) for row in self.others])
+        # The website has photographs of most varieties from China and Japan, but of few others.
+        flowers.likely = {row[0] for row in rows if row[6] in ("China", "Japan")}
         flowers.learn((row[0], row[10]) for row in rows if row[10])
+        flowers.enlist([(row[0], row[1]) for row in rows])
 
-    def more(self):
-        """The garden varieties with a photograph that don't come with the app."""
-        return self.others
+    def describe(self, facts=None):
+        """What each flower looks like. That takes a few seconds, so it's done once and kept."""
+        ours = our_numbers()
+        facts = facts or [flower_facts(row[4], row[1]) for row in self.rows]
+        self.others = [(row, fact) for row, fact in zip(self.rows, facts) if row[0] not in ours]
+        album["camellias"] = None
+        return facts
+
+    def table_of_others(self):
+        """The varieties that don't come with the app, short enough for a phone: number, name,
+        place in the list of species, and what the flower looks like."""
+        kinds = list(dict.fromkeys(row[2] for row, _ in self.others))
+        places = {kind: str(place) for place, kind in enumerate(kinds)}
+        return {"kinds": kinds, "others": "\n".join("\t".join((row[0], row[1], places[row[2]], fact)) for row, fact in self.others)}
 
     def load(self):
         """Runs in the background after every start."""
@@ -774,7 +921,8 @@ class Register:
         for wait in (0, 60, 600, 3600, 6 * 3600):
             time.sleep(wait)
             try:
-                self.read(*json.loads(gzip.decompress(kept.read_bytes())))
+                texts = json.loads(gzip.decompress(kept.read_bytes()))
+                self.read(*texts[:2])
                 break
             except (OSError, EOFError, ValueError, zlib.error):
                 pass
@@ -794,6 +942,21 @@ class Register:
             self.keep(kept, texts)
             break
         if self.rows:
+            notes, code = KEEP / "tree-id-flowerfacts.json", hashlib.sha256(json.dumps(
+                [3, FLOWER_COLORS, [part.pattern for part in FLOWER.values()]]).encode()).hexdigest()
+            try:
+                facts = json.loads(notes.read_text("utf-8"))
+                facts = facts["facts"] if facts["code"] == code and len(facts["facts"]) == len(self.rows) else None
+            except (OSError, ValueError, KeyError, TypeError):
+                facts = None
+            if facts:
+                self.describe(facts)
+            else:
+                facts = self.describe()
+                try:
+                    notes.write_text(json.dumps({"code": code, "facts": facts}), "utf-8")
+                except OSError:
+                    pass
             print("The register of camellias is ready: %d varieties." % len(self.rows))
 
     def keep(self, path, texts):
@@ -823,7 +986,7 @@ class Register:
                     if place not in found or rank < found[place][0]:
                         found[place] = rank, also
         best = sorted(found, key=lambda place: found[place][0])
-        return {"all": len(self.rows), "found": len(best), "rows": [self.entry(place, found[place][1]) for place in best[:limit]]}
+        return {"all": len(self.rows), "found": len(best), "rows": [[self.rows[place][0], found[place][1]] for place in best[:limit]]}
 
 
 register = Register()
@@ -841,7 +1004,7 @@ FLOWER_PAUSE = float(os.environ.get("TREE_ID_FLOWER_PAUSE") or 1.0)     # second
 class Flowers:
     ADDRESS = r"https://file\d*\.iflora\.cn/Upload/[\w/-]+\.(?:jpe?g|png)"
     SCAN = re.compile(r"^book\b|^\d{4}_|journal|iconograph|catalogue|yearbook|\b1[5-8]\d\d\b", re.I)
-    KEEP = 60 * 86400           # seconds until a variety is looked up again
+    KEEP = 180 * 86400          # seconds until a variety is looked up again
     # The register's file of 2020 has a photograph for 1,446 varieties, at addresses that moved since.
     MOVED = {"dna.iflora.cn:10001": 4, "dna.iflora.cn:10000": 3, "o2i.kib.ac.cn:10001": 2, "o2i.kib.ac.cn:10000": 1}
 
@@ -854,6 +1017,8 @@ class Flowers:
         self.early = {}                     # variety -> address in the register's file, without the name of its author
         self.where, self.bad = {}, set()    # name of a picture's file -> its address; those that aren't there any more
         self.loading = threading.BoundedSemaphore(6)
+        self.here = None                    # names of the pictures in our folder
+        self.likely = set()                 # varieties that probably have a photograph
 
     @classmethod
     def read(cls, answer, most=4):
@@ -887,12 +1052,36 @@ class Flowers:
         self.where[self.file(address)] = address
         return "/flower/" + self.file(address)
 
+    @staticmethod
+    def credit(by):
+        return re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
+
+    def first(self, variety, start=""):
+        """The best photograph of a variety, as (name, address, by), or None. With the start of a
+        name it's that one, if it's still there."""
+        early = self.early.get(variety)
+        found = [(self.file(address), address, by) for _, address, by in self.known.get(variety, (0, []))[1]]
+        found = [photo for photo in found or ([(self.file(early), early, None)] if early else []) if photo[0] not in self.bad]
+        return next((photo for photo in found if photo[0].startswith(start)), found[0] if found else None)
+
+    def brief(self, variety):
+        """The same for the list: start of the name, author, and 1 if the author isn't known yet, or 2 for a page of a book."""
+        photo = self.first(variety)
+        if photo:
+            name, _, by = photo
+            return [name[:4], self.credit(by or ""), 1 if by is None else 2 if self.SCAN.search(by) else 0]
+
+    def rank(self, item):
+        """Who is looked up first: those that come with the app, those whose author is missing, those that
+        probably have a photograph, and then all others."""
+        return 0 if item[0] in our_numbers() else 1 if item[0] in self.early else 2 if item[0] in self.likely else 3
+
     def photos(self, variety):
         """What the page needs to show them. "far" is where the register has it."""
         found = []
         for number, address, by in self.known.get(variety, (0, []))[1]:
             scan = {"scan": 1} if self.SCAN.search(by) else {}
-            by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
+            by = self.credit(by)
             large = self.large.get(number)
             found.append({"small": self.place(address), "far": address, "register": number, "credit": by,
                           "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
@@ -909,15 +1098,15 @@ class Flowers:
             if old and old[1] in self.MOVED:
                 self.early[variety] = "https://file%d.iflora.cn%s" % (self.MOVED[old[1]], old[2])
                 self.place(self.early[variety])
-        with self.bell:                     # those without any picture are looked up first
-            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
+        with self.bell:
+            self.todo = deque(sorted(self.todo, key=self.rank))
 
     def picture(self, name):
         """The bytes of a picture, from our folder or else from the register, or None."""
         path = FLOWER_FOLDER / (name + ".jpg")
         if path.is_file():
             return path.read_bytes()
-        address = self.where.get(name)
+        address = self.where.get(name) or WILD_PICTURES.get(name)
         if not address or name in self.bad:
             return None
         with self.loading:
@@ -943,33 +1132,48 @@ class Flowers:
                 half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
                 half.write_bytes(data)
                 half.replace(path)
+                self.stored().add(name)
         except OSError:
             pass
         return data
 
+    def stored(self):
+        """The names of the pictures in our folder."""
+        if self.here is None:
+            self.here = {path.stem for path in FLOWER_FOLDER.glob("*.jpg")} if FLOWER_FOLDER.is_dir() else set()
+        return self.here
+
     def listed(self):
         """The varieties of the list without a free picture."""
-        return [entry["id"] for entry in CAMELLIAS if not entry["files"]] + [row["id"] for row in register.more()]
+        return [entry["id"] for entry in CAMELLIAS if not entry["files"]] + [row[0] for row, _ in register.others]
+
+    def wanted(self):
+        """The names of all pictures in the list, with the address of each."""
+        names = {name: address for name, address in WILD_PICTURES.items() if name.endswith("m")}
+        for photo in map(self.first, self.listed()):
+            if photo:
+                names[photo[0]] = photo[1]
+        return names
 
     def ready(self):
-        """How many of them have their picture here, and how many could."""
-        names = {self.file(photos[0]["far"]) for photos in map(self.photos, self.listed()) if photos}
-        here = {path.stem for path in FLOWER_FOLDER.glob("*.jpg")} if FLOWER_FOLDER.is_dir() else set()
-        return [len(names & here), len(names)]
+        """How many of them are here, and how many could be."""
+        names = self.wanted()
+        return [len(names.keys() & self.stored()), len(names)]
 
     def collect(self):
         """Runs in the background after every start, and gets the first picture of every variety."""
-        refused = 0
+        refused, rest = {}, {}              # for each website: failures in a row, and until when it's left alone
         while True:
-            for variety in self.listed():
-                photos = self.photos(variety)
-                name = self.file(photos[0]["far"]) if photos else ""
-                if name and not (FLOWER_FOLDER / (name + ".jpg")).is_file():
+            for name, address in self.wanted().items():
+                self.where.setdefault(name, address)
+                site = urllib.parse.urlsplit(address).hostname.split(".", 1)[1]
+                if name not in self.stored() and name not in self.bad and time.monotonic() > rest.get(site, 0):
                     if shutil.disk_usage(KEEP).free < KEEP_FREE * 1.1:
                         return print("No room for more pictures of camellias. The others are fetched when they're needed.")
-                    refused = 0 if self.picture(name) or name in self.bad else refused + 1
-                    # When the register doesn't answer, it's left alone for a while.
-                    time.sleep(FLOWER_PAUSE if refused < 5 else min(60 * 2 ** (refused - 5), 3600))
+                    refused[site] = 0 if self.picture(name) or name in self.bad else refused.get(site, 0) + 1
+                    if refused[site] >= 5:
+                        rest[site] = time.monotonic() + min(60 * 2 ** (refused[site] - 5), 3600)
+                    time.sleep(FLOWER_PAUSE)
             time.sleep(30)
 
     def visit(self, path, **query):
@@ -1003,7 +1207,7 @@ class Flowers:
                 self.work(kind, key, name)
                 self.failures = 0
                 self.new += 1
-                self.save(20)
+                self.save(20 if len(self.known) < 3000 else 100)
             except (OSError, ValueError, KeyError, TypeError) as err:
                 self.failures += 1
                 self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 6 * 3600)
@@ -1048,7 +1252,7 @@ class Flowers:
         with self.bell:
             waiting = {key for key, _ in self.todo}
             self.todo.extend(item for item in varieties if item[0] not in self.known and item[0] not in waiting)
-            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
+            self.todo = deque(sorted(self.todo, key=self.rank))
             self.bell.notify()
 
     def prefer(self, keys):
@@ -1066,10 +1270,10 @@ class Flowers:
             ids = [key for key, _ in known[int(at):]]
         else:
             ids = list(dict.fromkeys(self.listed() + [key for key, _ in known]))
-        photos = {key: self.photos(key)[:1] for key in ids}
-        return {"since": "%s.%d" % (mark, len(known)), "left": len(self.todo), "all": len(CAMELLIAS) + len(register.more()),
+        photos = {key: self.brief(key) for key in ids}
+        return {"since": "%s.%d" % (mark, len(known)), "left": len(self.todo), "all": len(CAMELLIAS) + len(WILD) + len(register.others),
                 "none": [key for key, found in photos.items() if not found and key in self.known],
-                "photos": {key: found[0] for key, found in photos.items() if found}}
+                "photos": {key: found for key, found in photos.items() if found}}
 
     def save(self, enough):
         if self.new < enough:
@@ -1477,10 +1681,13 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in {**extra, **({"Set-Cookie": cookie} if cookie else {})}.items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError):     # the phone went on to something else
+            self.close_connection = True
 
     def send_json(self, status, value):
-        self.send(status, json.dumps(value).encode(), "application/json")
+        self.send(status, json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(), "application/json")
 
     def send_kept(self, content, mark):
         """Something big that the browser keeps and only checks again."""
@@ -1523,8 +1730,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
             else:
                 self.send(503, b"Try again", "text/plain")
-        elif re.fullmatch(r"/flower/[0-9a-f-]{36}l?", path):
-            data = flowers.picture(path[8:])
+        elif re.fullmatch(r"/flower/([0-9a-f-]{36}l?|i\d{1,12}[ml]|c\d{1,8}-[\w-]{4})", path):
+            name = path[8:]
+            if name[0] == "c" and len(name) < 20:       # the first one of a variety
+                photo = flowers.first(*name[1:].split("-", 1))
+                name = photo[0] if photo else ""
+                if photo:
+                    flowers.where[name] = photo[1]
+            data = flowers.picture(name) if name else None
             if data:
                 self.send(200, data, picture_type(data), keep="private, max-age=7776000, immutable")
             else:
@@ -1698,7 +1911,11 @@ def self_check():
     book = Register()
     book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno\tSnow\tFor Ornamental\tx",
               "Synonym\tCultivarEpithet\nLe\u00f3n's\tT\u014djitsu-no-yuki")
-    assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"] and book.more()[0]["mean"] == "Snow"
+    book.describe()
+    assert book.find("tojitsu no")["rows"][0][0] == "7" and book.find("leons")["rows"][0][1] and book.entry(0)["mean"] == "Snow"
+    assert book.table_of_others() == {"kinds": ["C. japonica"], "others": "7\tT\u014djitsu-no-yuki\t0\tw-------"}
+    assert flower_facts("Large, deep red, blotched white, peony form flowers, 10 cm across. Blooms early to late.", "X") == "dwbpLel-"
+    assert len(WILD) > 110 and sum(1 for entry in WILD if entry["files"]) > 70
     photo = lambda n, by, first=False: {"Id": "%036d" % n, "ImageUrl": "https://file1.iflora.cn/Upload/2021/1/20/T/a-%d.JPG" % n,
                                        "CopyRight": by, "IsDefaultPhoto": first}
     best = Flowers.read({"data": [photo(1, "Book: 2007_X", True), photo(2, "Ren&#233; Y"), photo(3, "Ren&#233; Y"), photo(4, "Z")]})
@@ -2153,12 +2370,14 @@ body.playing .tabs { display:none; }
 .filters { display:flex; gap:8px; margin:12px -16px 0; padding:3px 16px; overflow-x:auto; scrollbar-width:none; } .filters::-webkit-scrollbar { display:none; }
 .letters { position:sticky; z-index:3; top:calc(64px + env(safe-area-inset-top)); display:flex; gap:2px; margin:10px -16px 0; padding:4px 12px; overflow-x:auto; scrollbar-width:none; background:var(--bg); } .letters::-webkit-scrollbar { display:none; }
 .letters button { flex:1 0 34px; min-height:40px; padding:0; border:0; background:none; color:var(--main); font-size:16px; font-weight:700; }
-.grid .letter { grid-column:1/-1; margin:8px 0 -4px; font:700 24px/1.2 var(--serif); scroll-margin-top:calc(118px + env(safe-area-inset-top)); }
+.letter { margin:20px 0 0; } .grid .letter { margin:8px 0 -4px; } .letter { grid-column:1/-1; font:700 24px/1.2 var(--serif); scroll-margin-top:calc(118px + env(safe-area-inset-top)); }
 .filters button { flex:none; min-height:44px; padding:6px 15px; border:1px solid var(--line); border-radius:22px; background:var(--card); color:var(--ink); font-size:16px; font-weight:500; }
 .filters button[aria-pressed=true] { background:var(--main); border-color:var(--main); color:var(--onmain); font-weight:600; }
 /* ---- Camellias ---- */
 .filters .art { display:flex; align-items:center; gap:8px; padding-left:10px; }
 .filters .art i { width:24px; height:24px; border-radius:50%; border:1px solid rgba(0,0,0,.25); } .filters .art img { width:32px; height:32px; margin:-3px 0; }
+.block { grid-auto-rows:var(--row); } .letter + .block { margin-top:12px; } .block .find { height:100%; overflow:hidden; } .block img { flex:none; }
+.block .n { flex:none; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; } .block .d { flex:1 1 0; min-height:0; margin-bottom:11px; padding-bottom:0; overflow:hidden; }
 .find .drawn { padding:14%; object-fit:contain; } .hero .drawn { padding:12%; object-fit:contain; } .row .find .d { display:none; }
 .single .tree { width:100%; } .single .body > .soft { margin-top:16px; font-size:15px; } .camform img { width:104px; height:104px; } #camgrid section { margin-top:28px; } #camgrid section h2 { font:700 24px/1.2 var(--serif); }
 .months { display:grid; grid-template-columns:repeat(8,1fr); gap:4px; margin:10px 0 6px; } .months i { padding:9px 0; border-radius:8px; background:var(--empty); color:var(--soft); font-style:normal; font-size:15px; font-weight:600; text-align:center; } .months .on { background:var(--main); color:var(--onmain); }
@@ -2379,8 +2598,8 @@ en: {
   counts: (n, s) => n + (n === 1 ? " tree" : " trees") + ", " + s + " species",
   safari: "Tip: add this page to your Home Screen. Safari may delete the library if you don't open the page for a week.",
   guide2: (all, n) => all + " trees and large shrubs, from Swiss woods to the tropics. Found so far: " + n + ".", search: "Search a name", all: "All", swiss: "In Switzerland", med: "Mediterranean", world: "Rest of the world", broad: "Leafy", conifer: "Conifers", palm: "Palms and the like", native: "Native", small: "Small, up to 8 m", poisonous: "Poisonous", found: "Found",
-  cam: "Camellias", camcard: "2,000 varieties, by colour and flower form", camhint: "Search a camellia", camkinds: "Camellia varieties", camwhich: "Which variety is it? See the camellias",
-  cam2: n => n + " varieties, including those in the Camellia Park of Locarno. The search also finds the rest of the world register.",
+  cam: "Camellias", camcard: "24,000 varieties and the wild species", camhint: "Search a camellia", camkinds: "Camellia varieties", camwhich: "Which variety is it? See the camellias",
+  cam2: n => n.toLocaleString("en") + " camellias: the whole world register and the wild species. Those with a photo come first, and the server keeps finding more.",
   camcolors: { w: "White", l: "Light pink", p: "Pink", r: "Red", d: "Dark red", y: "Yellow", v: "Purple" }, camtints: { w: "white", l: "light pink", p: "pink", r: "red", d: "dark red", y: "yellow", v: "purple" },
   campatterns: { s: c => c ? ", striped with " + c : ", striped", e: c => c ? ", edged with " + c : ", with a coloured edge", b: c => c ? ", blotched with " + c : ", blotched" },
   camforms: { 1: "Single", s: "Semi-double", a: "Anemone", p: "Peony", r: "Rose form", f: "Formal double", d: "Double" },
@@ -2388,7 +2607,9 @@ en: {
   camsizes: { m: "Miniature, under 6 cm", s: "Small, 6–7.5 cm", M: "Medium, 7.5–10 cm", L: "Large, 10–12.5 cm", V: "Very large, over 12.5 cm" }, camseasons: { e: "early", m: "mid-season", l: "late" }, camrange: (a, b) => a + " to " + b,
   camcolor: "Colour", camform: "Flower form", camsize: "Flower size", camseason: "Flowering", camscent2: "Scented", yes: "Yes", camspecies: "Species", camsince: "First published", camland: "Country", camsee: "Where to see it", camsee2: "Camellia Park, Locarno", camstate: "State", camgone: "Believed extinct",
   camhybrid: "Hybrid", camgroup: g => g + " group", camhybridof: s => "Hybrid of " + s, camunknown: "No description", camall: "All colours", camanyform: "All forms", camany: "All", campark: "In Locarno", camphoto: "With a photo", camtwo: "Two colours", camscent: "Scented",
-  camcount: n => n + (n === 1 ? " variety" : " varieties"), camshowall: "Remove the filters", camregister: "In the world register", camregister2: n => "Other matches among all " + n + " varieties. Open one to look for its photos.", cammany: n => "Showing the closest of " + n + ". Type more letters.", camwait: "The world register is still loading on the server. Try again in a few minutes.",
+  camcount: n => n.toLocaleString("en") + (n === 1 ? " camellia" : " camellias"), camshowall: n => "Show all " + n.toLocaleString("en"), camguess: "Did you mean one of these?", camothers: "Known by another name", camwild: "Wild species", camwildone: "Wild species",
+  camtall: "Height", camhigh: "Altitude", camhome: "Where it grows wild", camchildren: "Varieties that descend from it:", camabout: "About this species", camwildcredit: "Size, months and places mostly come from the Flora of China. The photos are from Wikimedia Commons and iNaturalist.",
+  camplaces: { CN: "China", VN: "Vietnam", JP: "Japan", TW: "Taiwan", HK: "Hong Kong", KR: "Korea", LA: "Laos", MM: "Myanmar", TH: "Thailand", KH: "Cambodia", NP: "Nepal", BT: "Bhutan", IN: "north-east India" }, camwait: "The world register is still loading on the server. Try again in a few minutes.",
   camdrawn: "Drawing, no photo found", camseek: "Looking for a photo…", camnear: "Similar colour and form", camnearall: n => "See all " + n, camallof: n => "See all " + n + " camellias", camtext: "From the register", camcredit: "Colour, form and size are read automatically from the descriptions in the ",
   camlands: {},
   campetals: "Petals", camgrowth: "Growth", camgrows: { u: "upright", s: "spreading", o: "open", c: "compact", d: "dense", b: "bushy", p: "drooping", v: "vigorous", l: "slow", r: "fast", m: "medium fast", w: "low", t: "tall" }, camleaves: "Leaves", camleaves2: "Variegated", camstrong: "Known for", camhardy: "hardiness", camsun: "standing sun",
@@ -2404,6 +2625,8 @@ en: {
     g: ["Higo camellias", "Grown for generations by the samurai of Kumamoto in Japan: flat single flowers around a wide ring of a hundred or more stamens.", "Half shade, away from cold wind and early morning sun.", "Hardy to about \u221210 °C, but frost spoils buds and open flowers."],
     t: ["Tea plant", "Camellia sinensis gives both green and black tea. Its small white flowers open in autumn.", "Sun or half shade, away from cold wind.", "Shelter young plants and pots from hard frost."],
     h: ["Hybrid camellia", "A cross between different species. Depending on its parents it can bring scent, smaller leaves, more flowers or new colours.", "Half shade, away from cold wind and early morning sun.", "It depends on the parents: shelter young plants and pots from hard frost."],
+    x: ["Wild camellia", "", "Half shade, away from cold wind and strong midday sun, as on a forest floor.", "Many wild species come from mild, humid forests and stand less frost than garden camellias. Unless you know that yours is hardy, keep it in a pot and shelter it in winter."],
+    y: ["Yellow camellia", "", "Warm, humid half shade, or a bright cool greenhouse.", "Yellow camellias come from warm forests near the border of China and Vietnam. Keep them free of frost."],
   },
   playlists: "Playlists", favourites: "Favourites", newlist: "New playlist", listname: "Name of the playlist", create: "Create", done: "Done", edit: "Edit", addtolist: "Add to a playlist", isfav: "Added to your favourites.", nofav: "Removed from your favourites.",
   items: n => n === 0 ? "Empty" : n + (n === 1 ? " item" : " items"), trees: n => n + (n === 1 ? " tree" : " trees"), camellias: n => n + (n === 1 ? " camellia" : " camellias"), sometrees: "Trees", yourtrees: "Your photos",
@@ -2472,8 +2695,8 @@ it: {
   counts: (n, s) => n + (n === 1 ? " albero" : " alberi") + ", " + s + " specie",
   safari: "Consiglio: aggiungi questa pagina alla schermata Home. Safari può cancellare la libreria se non apri la pagina per una settimana.",
   guide2: (all, n) => all + " alberi e grandi arbusti, dai boschi svizzeri ai tropici. Trovati finora: " + n + ".", search: "Cerca un nome", all: "Tutti", swiss: "In Svizzera", med: "Mediterraneo", world: "Resto del mondo", broad: "Latifoglie", conifer: "Conifere", palm: "Palme e simili", native: "Autoctoni", small: "Piccoli, fino a 8 m", poisonous: "Velenosi", found: "Trovati",
-  cam: "Camelie", camcard: "2000 varietà, per colore e forma del fiore", camhint: "Cerca una camelia", camkinds: "Varietà di camelia", camwhich: "Quale varietà è? Guarda le camelie",
-  cam2: n => n + " varietà, comprese quelle del Parco delle Camelie di Locarno. La ricerca trova anche il resto del registro mondiale.",
+  cam: "Camelie", camcard: "24.000 varietà e le specie selvatiche", camhint: "Cerca una camelia", camkinds: "Varietà di camelia", camwhich: "Quale varietà è? Guarda le camelie",
+  cam2: n => n.toLocaleString("it") + " camelie: tutto il registro mondiale e le specie selvatiche. Prima vedi quelle con una foto, e il server continua a trovarne altre.",
   camcolors: { w: "Bianca", l: "Rosa chiaro", p: "Rosa", r: "Rossa", d: "Rosso scuro", y: "Gialla", v: "Viola" }, camtints: { w: "bianco", l: "rosa chiaro", p: "rosa", r: "rosso", d: "rosso scuro", y: "giallo", v: "viola" },
   campatterns: { s: c => c ? ", striata di " + c : ", striata", e: c => c ? ", bordata di " + c : ", con il bordo colorato", b: c => c ? ", macchiata di " + c : ", macchiata" },
   camforms: { 1: "Semplice", s: "Semidoppia", a: "Ad anemone", p: "A peonia", r: "Doppia a rosa", f: "Doppia perfetta", d: "Doppia" },
@@ -2481,7 +2704,9 @@ it: {
   camsizes: { m: "Mini, sotto 6 cm", s: "Piccolo, 6–7,5 cm", M: "Medio, 7,5–10 cm", L: "Grande, 10–12,5 cm", V: "Molto grande, oltre 12,5 cm" }, camseasons: { e: "precoce", m: "intermedia", l: "tardiva" }, camrange: (a, b) => "da " + a + " a " + b,
   camcolor: "Colore", camform: "Forma del fiore", camsize: "Fiore", camseason: "Fioritura", camscent2: "Profumata", yes: "Sì", camspecies: "Specie", camsince: "Prima pubblicazione", camland: "Paese", camsee: "Dove vederla", camsee2: "Parco delle Camelie, Locarno", camstate: "Stato", camgone: "Forse estinta",
   camhybrid: "Ibrido", camgroup: g => "Gruppo " + g, camhybridof: s => "Ibrido di " + s, camunknown: "Nessuna descrizione", camall: "Tutti i colori", camanyform: "Tutte le forme", camany: "Tutte", campark: "A Locarno", camphoto: "Con foto", camtwo: "Due colori", camscent: "Profumate",
-  camcount: n => n + " varietà", camshowall: "Togli i filtri", camregister: "Nel registro mondiale", camregister2: n => "Altri risultati fra tutte le " + n + " varietà. Aprine una per cercarne le foto.", cammany: n => "Ecco le più vicine su " + n + ". Scrivi più lettere.", camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
+  camcount: n => n.toLocaleString("it") + (n === 1 ? " camelia" : " camelie"), camshowall: n => "Mostra tutte le " + n.toLocaleString("it"), camguess: "Forse cercavi una di queste?", camothers: "Conosciute con un altro nome", camwild: "Specie selvatiche", camwildone: "Specie selvatica",
+  camtall: "Altezza", camhigh: "Altitudine", camhome: "Dove cresce selvatica", camchildren: "Varietà che discendono da lei:", camabout: "Questa specie", camwildcredit: "Misure, mesi e luoghi vengono in gran parte dalla Flora of China. Le foto sono di Wikimedia Commons e iNaturalist.",
+  camplaces: { CN: "Cina", VN: "Vietnam", JP: "Giappone", TW: "Taiwan", HK: "Hong Kong", KR: "Corea", LA: "Laos", MM: "Birmania", TH: "Thailandia", KH: "Cambogia", NP: "Nepal", BT: "Bhutan", IN: "India nord-orientale" }, camwait: "Il server sta ancora caricando il registro mondiale. Riprova tra qualche minuto.",
   camdrawn: "Disegno, nessuna foto trovata", camseek: "Cerco una foto…", camnear: "Simili per colore e forma", camnearall: n => "Vedi tutte le " + n, camallof: n => "Vedi tutte le " + n + " camelie", camtext: "Dal registro (in inglese)", camcredit: "Colore, forma e misura sono ricavati in automatico dalle descrizioni dell'",
   camlands: { USA: "Stati Uniti", Japan: "Giappone", Italy: "Italia", China: "Cina", UK: "Regno Unito", France: "Francia", "New Zealand": "Nuova Zelanda", Belgium: "Belgio", Portugal: "Portogallo", Germany: "Germania", Spain: "Spagna", Netherlands: "Paesi Bassi", Europe: "Europa", Russia: "Russia", Ireland: "Irlanda", Switzerland: "Svizzera", "South Africa": "Sudafrica" },
   campetals: "Petali", camgrowth: "Crescita", camgrows: { u: "eretta", s: "espansa", o: "aperta", c: "compatta", d: "fitta", b: "cespugliosa", p: "ricadente", v: "vigorosa", l: "lenta", r: "veloce", m: "media", w: "bassa", t: "alta" }, camleaves: "Foglie", camleaves2: "Variegate", camstrong: "Resiste bene", camhardy: "al freddo", camsun: "al sole",
@@ -2497,6 +2722,8 @@ it: {
     g: ["Camelie Higo", "Coltivate per generazioni dai samurai di Kumamoto, in Giappone: fiori semplici e piatti attorno a un'ampia corona di cento e più stami.", "Mezz'ombra, al riparo dal vento freddo e dal sole del primo mattino.", "Resiste fino a circa \u221210 °C, ma il gelo rovina i boccioli e i fiori aperti."],
     t: ["Pianta del tè", "Da Camellia sinensis vengono sia il tè verde sia il tè nero. I suoi piccoli fiori bianchi si aprono in autunno.", "Sole o mezz'ombra, al riparo dal vento freddo.", "Proteggi dalle gelate forti le piante giovani e i vasi."],
     h: ["Camelia ibrida", "Un incrocio fra specie diverse. A seconda dei genitori può portare profumo, foglie più piccole, più fiori o colori nuovi.", "Mezz'ombra, al riparo dal vento freddo e dal sole del primo mattino.", "Dipende dai genitori: proteggi dalle gelate forti le piante giovani e i vasi."],
+    x: ["Camelia selvatica", "", "Mezz'ombra, al riparo dal vento freddo e dal sole forte di mezzogiorno, come nel sottobosco.", "Molte specie selvatiche vengono da foreste miti e umide e sopportano meno gelo delle camelie da giardino. Se non sai che la tua resiste, tienila in vaso e riparala d'inverno."],
+    y: ["Camelia gialla", "", "Mezz'ombra calda e umida, oppure una serra fresca e luminosa.", "Le camelie gialle vengono da foreste calde vicino al confine fra Cina e Vietnam. Tienile al riparo dal gelo."],
   },
   playlists: "Playlist", favourites: "Preferiti", newlist: "Nuova playlist", listname: "Nome della playlist", create: "Crea", done: "Fatto", edit: "Modifica", addtolist: "Aggiungi a una playlist", isfav: "Aggiunto ai preferiti.", nofav: "Tolto dai preferiti.",
   items: n => n === 0 ? "Vuota" : n + (n === 1 ? " elemento" : " elementi"), trees: n => n + (n === 1 ? " albero" : " alberi"), camellias: n => n + (n === 1 ? " camelia" : " camelie"), sometrees: "Alberi", yourtrees: "Le tue foto",
@@ -3288,12 +3515,13 @@ async function drawGuide() {
   if (!picking && !words && filter === "all") {
     box.prepend(camCard());
     // The camellias are the next page of many: their list and first pictures load now.
-    if (!CAM.size) setTimeout(() => loadCamellias().then(() => { for (const c of camSort([...CAM.values()]).slice(0, 10)) if (c.photos[0]) warm(c.photos[0].small); }), 1500);
+    if (!CAM.size) setTimeout(() => loadCamellias().then(() => { for (const c of camSorted.filter(c => c.photos.length).slice(0, 12)) warm(c.photos[0].small); }), 1500);
   }
   // A name can also be a variety of camellia.
   if (!picking && words.length > 2) {
     const kinds = el("div", null, "grid"), typed = $("search").value, fill = () => {
-      const some = camSort(camMatches(typed));
+      let some = camMatches(typed);
+      if (!some.length && !list.length) some = camGuess(typed);
       if (!some.length || $("search").value !== typed) return;
       kinds.append(el("h2", T.camkinds, "letter"), ...some.slice(0, 6).map(camTile));
       if (some.length > 6) kinds.after(button(T.camallof(some.length), "wide", () => { camWords = typed; places.camellias = 0; go("camellias"); }));
@@ -3311,7 +3539,7 @@ $("clear").onmousedown = e => e.preventDefault();                             //
 $("clear").onclick = () => { $("search").value = ""; drawGuide(); };
 
 // ---- Camellias ----
-// About 800 varieties come with the app, all the others from the register that the server keeps.
+// 830 varieties and the wild species come with the app, 23,000 others from the register that the server keeps.
 const CAM = new Map();
 let camLoad = null, flower = null, flowerFrom = "guide", camWords = "";      // flowerFrom: the page it was opened from
 // Well-known varieties, all with pictures that were looked at: the quiz starts with these.
@@ -3319,18 +3547,36 @@ const FAMOUS = new Set("118 584 822 1697 1559 1459 1762 1781 1292 3310 3355 3469
 // Pictures that clearly show one flower form, chosen by looking at each: the only ones for that question of the quiz.
 const FORM_OF = new Map("1:130353564 145975975 145975981 145975988 181798914 41943994 57513334 60433233 45263171 146266415 71326940 2247874 146032664 146032699 131566869 53508927 68518854 58008775 58030937 3278853 131566928 3278828 181801033 25153328 61002443 61002440 41945469 41947200 91929924 10860160 53810564 895961|s:60986233 46831676 160102969 160102971 2247857 61216671 59814286 820081 61094216 62066234 62271902 61777366 91935273 61568845 61778688 46863390 61569148 73231382 1436486 45182908 61189850 19025275 25799311 60996805 2247890 58566329|a:41947112 1875076 41946269 41946216 41945857 41946747 41944581 41946368 816867 160102975 160102977 32128380 160102979|p:18506233 517522 91907664 41946135 62097462 62271774 62317283 57533488 1863089 91923371 6263464|r:53810577 156860761 19025288 104028237 91929905|f:21400214 45024771 48433834 51656576 41946961 41946953 56905105 160102978 189182137 3804460 45024648 710687 26891138 20835952 20806066 37003992 105882954 20826643 156807610 55921556 18506313".split("|").flatMap(x => x.slice(2).split(" ").map(id => [id, x[0]])));
 const NO_FLOWER = new Set("22954066 58016724 100020515 100020512 58017113".split(" "));      // pictures of leaves, buds or the whole shrub
-const camFilter = { color: "", form: "", more: "" };
+const camFilter = { color: "", form: "", more: "photo" };
+const camReset = () => Object.assign(camFilter, { color: "", form: "", more: "photo" });
 function loadCamellias() {
-  return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(async list => {
-    for (const row of list) CAM.set(row.id, row.text ? { ...fromRegister(row), wide: 0 } : row);
-    for (const c of CAM.values()) { c.soon = !c.photos.length; c.plain = camPlain(c.name); c.other = c.also ? camPlain(c.also) : ""; }
+  return camLoad ||= fetch("/camellias").then(r => r.ok ? r.json() : Promise.reject()).then(async ({ ours, kinds, others }) => {
+    for (const row of ours) CAM.set(row.id, row);
+    camCount = ours.length + (others ? others.split("\n").length : 0);
+    const from = kinds.map(kind => kind.replace(/^C\. /, "").replace(/ C\. /g, " "));
+    for (const line of others ? others.split("\n") : []) {
+      const [id, name, kind, looks] = line.split("\t"), [color, second, pattern, form, size, early, late, scent] = [...looks].map(x => x === "-" ? "" : x);
+      CAM.set(id, { id, name, from: from[kind], color, second, pattern, form, size, season: early + late, scent, photos: [], more: 1 });
+    }
+    for (const c of CAM.values()) {
+      if (c.wild) wildFacts(c);
+      c.soon = !c.photos.length && !c.wild; c.plain = camPlain(c.wild ? c.from : c.name); c.other = c.also ? camPlain(c.also) : "";
+    }
+    camSorted = camSort([...CAM.values()]);
     await camNews();
   }).catch(() => { camLoad = null; });
+}
+// A wild species is called by its Latin name. "wide" is in centimetres, "months" are numbers such as 11-2.
+function wildFacts(c) {
+  const across = (c.wide || "").split("\u2013").map(parseFloat), middle = (across[0] + across[across.length - 1]) / 2;
+  c.name = "Camellia " + c.from;
+  c.across = c.wide; c.wide = 0;
+  if (middle) c.size = middle < 6 ? "m" : middle < 7.5 ? "s" : middle < 10 ? "M" : middle < 12.5 ? "L" : "V";
 }
 
 // The server looks up where the register shows its photographs, one variety after the other.
 // Those that are on this screen come first, and the list fills up by itself.
-let camSince = "", camLeft = 0, camAsked = 0, camMore = false;
+let camSorted = [], camCount = 0, camSince = "", camLeft = 0, camAsked = 0, camMore = false;
 const wanted = new Set();
 async function camNews() {
   camAsked = Date.now();
@@ -3342,13 +3588,13 @@ async function camNews() {
     const news = await reply.json();
     camSince = news.since; camLeft = news.left;
     // Right after a restart the server had only the varieties that come with the app.
-    if (news.all > CAM.size && !camMore) { camMore = true; camLoad = null; await loadCamellias(); if (shown === "camellias") drawCamellias(); return; }
+    if (news.all > camCount && !camMore) { camMore = true; camLoad = null; camSince = ""; await loadCamellias(); if (shown === "camellias") drawCamellias(); return; }
     for (const id of news.none) if (CAM.has(id)) CAM.get(id).soon = false;
     for (const [id, photo] of Object.entries(news.photos)) {
-      const c = CAM.get(id);
-      if (!c || (c.photos.length && !c.photos[0].early)) continue;
-      if (!c.photos.length || c.photos[0].small !== photo.small) c.fresh = true;
-      c.photos = [photo]; c.soon = false;
+      const c = CAM.get(id), [start, credit, kind] = photo, small = "/flower/c" + id + "-" + start;
+      if (!c || (c.photos.length && !c.photos[0].brief)) continue;
+      if (!c.photos.length || c.photos[0].small !== small) c.fresh = true;
+      c.photos = [{ small, credit, brief: 1, ...(kind === 1 ? { early: 1 } : kind ? { scan: 1 } : {}) }]; c.soon = false;
     }
     for (const b of document.querySelectorAll("#camgrid .find, #view-playlist .find")) {
       const img = b.querySelector("img");
@@ -3371,7 +3617,11 @@ async function askPhotos(c, large) {
     if (!reply.ok) return;
     const { photos, known } = await reply.json();
     if (known) c.soon = false;
-    if (photos.length && !photos[0].early && c.photos[0] && c.photos[0].early) c.photos = [];
+    // The list has less about the first one. It stays the same picture, with the address that's already loaded.
+    const first = c.photos[0];
+    if (photos.length && first && first.brief) {
+      if (photos[0].small.startsWith("/flower/" + first.small.split("-").pop())) { photos[0].small = first.small; if (!photos[0].early) delete first.early; } else c.photos = [];
+    }
     photos.forEach((p, n) => { if (c.photos[n]) Object.assign(c.photos[n], p); else c.photos.push(p); });
   } catch {}
 }
@@ -3387,50 +3637,6 @@ const ahead = new IntersectionObserver(all => {
   }
   if (more) { clearTimeout(ahead.soon); ahead.soon = setTimeout(camNews, 500); }
 }, { rootMargin: "4500px 0px" });
-
-// Reads colour, form, size and season out of the register's English descriptions.
-const COLORS = "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p".split("|").map(x => x.split(":"));
-const COLOR_WORDS = new RegExp("\\b(" + COLORS.map(c => c[0].replace(/ /g, "[\\s-]+")).join("|") + ")\\b", "gi"), COLOR_OF = new Map(COLORS);
-const FORMS = [["FORMAL|imbricat", "f"], ["ROSEFORM", "r"], ["incomplete[\\s-]+double|semi[\\s-]*double", "s"], ["paeony|peony|paeoni\\w*|informal double|elegans form", "p"], ["anemon\\w*", "a"], ["single", "1"], ["tubular|trumpet|wabisuke", "1"], ["double", "d"]];
-function readFacts(text, name) {
-  let t = " " + text.replace(/[\u2018\u2019\u00b4`]/g, "'").replace(/\s+/g, " ");
-  t = t.replace(/^[^:]{0,220}?(?:p\.\s?\d+|\d{4}|pl\.\s?\d+)[^:]{0,80}:\s/i, " ");        // the source at the start
-  t = t.replace(/(^|[^A-Za-z])'[A-Z][^']*(?:'s [^']*)?'/g, "$1 X ").replace(/colou?r (?:plate|photo)[^.]*\.?/gi, " ").replace(/R\.?H\.?S\.?[^.;,)]*[\d.]+[A-D]?/g, " ")
-    .replace(/\b(?:seedling|cross|sport|mutation|mutant|hybrid|derived|raised)\s+(?:of|from|between)\s+[^,.;:]*/gi, " # ")
-    .replace(/(?:\b[A-Z][\w'-]+\s+)+[A-Z][\w'-]+/g, " X ").replace(/rose[\s-]+(?:form|double|shaped)/gi, "ROSEFORM").replace(/form(?:al)?[\s-]+double/gi, "FORMAL");
-  const parts = t.replace(/([.;])\s+/g, "$1\n").split("\n").filter(s => !/\b(synonym|orthographic|sports?:|there is also|see also|also a variegated|different reading|erroneous)/i.test(s));
-  const body = parts.map(s => s.replace(/(?:\b(?!with\b|and\b|has\b|have\b)[\w-]+\s+){0,3}\b(?:stamens?|filaments?|anthers?|leaves|leaf|foliage|growth|buds?|style|pistil|stem|petaloids?|calyx|sepals?|veins?|veining|bark|bush|berr\w+)\b(?:\s+(?:is|are|with|of|have|has|and)\s+(?:[\w-]+[\s,]*){0,4})?/gi, " # ")).join(" ");
-  const colors = [];
-  for (const m of body.matchAll(COLOR_WORDS)) {
-    let c = COLOR_OF.get(m[1].toLowerCase().replace(/[\s-]+/g, " "));
-    const before = body.slice(Math.max(0, m.index - 24), m.index);
-    if (c === "p" && /\b(pale|light|soft|delicate|faint\w*|blush)[\s,-]+(\w+[\s-]+)?$/i.test(before)) c = "l";
-    if (c === "r" && /\b(dark|deep|black\w*)[\s,-]+(\w+[\s-]+)?$/i.test(before)) c = "d";
-    if (colors[colors.length - 1] !== c) colors.push(c);
-    if (colors.length > 3) break;
-  }
-  const pattern = /\b(strip|streak|fleck|speckl|dash|lined|pencil)/i.test(body) ? "s"
-    : /\b(border|margin|edge|picotee|rim|fring)\w*\s+(?:\w+\s+){0,2}(?:in |of |with )?(?:white|pink|red|rose|deep|pale|dark|crimson)|(?:white|pink|red|rose)\s+(?:border|margin|edge|picotee|rim)/i.test(body) ? "e"
-    : /\b(blotch|splash|marbl|spott|moir|mottl)|variegated (?:with |by )?(?:white|red|pink|rose)|(?:white|red|pink|rose) variegat/i.test(body) || /variegat/i.test(name) ? "b" : "";
-  let form = "", at = 1e9;
-  for (const [words, code] of FORMS) { const m = body.match(new RegExp("\\b(?:" + words + ")", "i")); if (m && m.index < at) { at = m.index; form = code; } }
-  let size = "";
-  const cm = t.match(/(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?(?:diameter|across|dia\b|diam|wide|in width|x\s*\d+(?:[.,]\d+)?\s*cm\.?\s*(?:deep|in depth|high))/i);
-  if (cm && !/leaf|leaves/i.test(t.slice(Math.max(0, cm.index - 45), cm.index))) {
-    const v = x => parseFloat(x.replace(",", ".")), d = cm[2] ? (v(cm[1]) + v(cm[2])) / 2 : v(cm[1]);
-    size = d < 6 ? "m" : d < 7.5 ? "s" : d < 10 ? "M" : d < 12.5 ? "L" : d < 25 ? "V" : "";
-  }
-  if (!size) {
-    const m = body.match(/\b(very large|large|medium|small|miniature)\b(?:\s*(?:to|-)\s*(?:very )?\w+)?[\s,-]*(?:sized?|flower\w*|bloom\w*|FORMAL|ROSEFORM|semi|single|double|peony|anemone|(?:\w+[\s,]+){0,3}(?:pink|red|white|rose|crimson|scarlet|flower|bloom)\w*)/i);
-    if (m) size = { "very large": "V", large: "L", medium: "M", small: "s", miniature: "m" }[m[1].toLowerCase()];
-  }
-  const season = parts.filter(s => /bloom|flower|season/i.test(s)).join(" ").match(/\b(very early|early|mid[\s-]*season|late|very late)\b(?:\s*(?:to|-|and)\s*(?:the\s+)?(very late|late|mid[\s-]*season|early))?/i);
-  const when = x => !x ? "" : /early/i.test(x) ? "e" : /late/i.test(x) ? "l" : "m";
-  const scent = /\b(fragran|scent|perfum)/i.test(body) && !/(?:no|not|without|lacks?|slight\w*|faint\w*)\s+(?:\w+\s+)?(?:fragran|scent|perfum)|unscented/i.test(body);
-  return { color: colors[0], second: pattern && colors[1], pattern, form, size, season: season && [...new Set(when(season[1]) + when(season[2]))].join(""), scent: scent ? "y" : "" };
-}
-// A line of the register becomes a variety like those that come with the app.
-const fromRegister = r => CAM.get(r.id) || { ...readFacts(r.text || "", r.name), ...r, from: (r.from || "").replace(/^C\. /, "").replace(/ C\. /g, " "), photos: r.photos || [], text: r.text || "", wide: 1 };
 
 // Draws a flower of that colour and form, for varieties without a picture.
 const PAINT = { w: ["#fffaf0", "#d9cfb8"], l: ["#f9cdd8", "#e096ab"], p: ["#ec7f9f", "#c24a70"], r: ["#d62f3f", "#97121f"], d: ["#87182a", "#4f0814"], y: ["#f6e283", "#cdb040"], v: ["#b06bb5", "#7b3a83"], "": ["#e6e2da", "#b9b3a6"] };
@@ -3463,13 +3669,27 @@ function drawFlower(c) {
 }
 
 // The kinds of camellia that differ in looks and care: autumn, reticulata, williamsii, snow, Higo, tea, japonica, others.
-const camGroup = from => { for (const [words, group] of [[/sasanqua|hiemalis|vernalis/, "s"], [/rusticana/, "n"], [/higo/i, "g"], [/sinensis/, "t"], [/williamsii|saluenensis/, "w"], [/reticulata/, "r"], [/^japonica$/, "j"]]) if (words.test(from || "")) return group; return "h"; };
+const camGroup = from => { for (const [words, group] of [[/sasanqua|hiemalis|vernalis/, "s"], [/rusticana/, "n"], [/higo/i, "g"], [/sinensis|assamica/, "t"], [/williamsii|saluenensis/, "w"], [/reticulata/, "r"], [/^japonica$/, "j"]]) if (words.test(from || "")) return group; return "h"; };
+// Yellow ones come from warm forests. Those with a text of their own keep it: japonica, sasanqua, the tea plant and so on.
+const wildGroup = c => c.color === "y" ? "y" : /^(?:japonica|sasanqua|rusticana|sinensis|assamica|reticulata)$/.test(c.from) ? camGroup(c.from) : "x";
+const monthName = n => new Intl.DateTimeFormat(prefs.lang, { month: "long" }).format(new Date(2026, n - 1, 15));
+const monthsText = m => m && upper(m.split("-").map(n => monthName(+n)).join("\u2013"));
+const homeText = r => r && r.replace(/\b[A-Z]{2}\b/g, code => T.camplaces[code] || code);
+// The places of the months in the bar, which runs from October to May. Empty if it flowers in summer.
+function barMonths(m) {
+  const all = new Set();
+  if (!m) return all;
+  const [from, to] = [...m.split("-"), m].map(Number);
+  for (let n = from; ; n = n % 12 + 1) { const at = (n + 2) % 12; if (at > 7) return new Set(); all.add(at); if (n === (to || from) || all.size > 11) return all; }
+}
 // Parents, sports and namesakes that are in the list too.
 function camKin(c, f) {
   const names = new Set([f.from, f.sport, ...(f.sports || [])].filter(Boolean).flatMap(s => [...s.matchAll(/'([^']+)'|\(([^)]+)\)/g)].map(m => m[1] || m[2])
     .concat(s.split(" \u00d7 ").map(x => x.replace(/\([^)]*\)/g, "").replace(/C\. [a-z]+ ?(?:hybrid ?)?/, "").replace(/'/g, "")))).map(camPlain).filter(x => x.length > 2));
+  // Of a wild species: the varieties that descend from it.
+  if (c.wild) return camSorted.filter(x => !x.wild && (x.from || "").split(/[^a-z]+/i).includes(c.from)).sort((a, b) => (b.photos.length > 0) - (a.photos.length > 0)).slice(0, 10);
   const own = c.plain || camPlain(c.name), near = x => own.length > 4 && x.plain.startsWith(own) && /^(?:variegated|pink|white|red|blush|supreme|rosea|alba|rubra|sport)/.test(x.plain.slice(own.length));
-  return [...CAM.values()].filter(x => x.id !== c.id && (names.has(x.plain) || (x.also && x.also.split(/, ?/).some(a => names.has(camPlain(a)))) || near(x) || (x.plain.length > 4 && own.startsWith(x.plain) && /^variegated/.test(own.slice(x.plain.length))))).slice(0, 10);
+  return camSorted.filter(x => x.id !== c.id && (names.has(x.plain) || (x.also && x.also.split(/, ?/).some(a => names.has(camPlain(a)))) || near(x) || (x.plain.length > 4 && own.startsWith(x.plain) && /^variegated/.test(own.slice(x.plain.length))))).slice(0, 10);
 }
 
 const colorText = c => !c.color ? "" : T.camcolors[c.color] + (c.pattern ? T.campatterns[c.pattern](c.second && T.camtints[c.second]) : "");
@@ -3505,8 +3725,54 @@ function camCard() {
   return b;
 }
 const camPlain = s => s.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
-const camMatches = words => { const w = camPlain(words); return [...CAM.values()].filter(c => c.plain.includes(w) || c.other.includes(w)); };
-const camOrder = new Intl.Collator("en"), camSort = list => list.sort((a, b) => camOrder.compare(a.name, b.name));
+const camSort = list => list.sort((a, b) => a.plain < b.plain ? -1 : a.plain > b.plain ? 1 : 0);
+const camWord = words => camPlain(words.replace(/^\s*(?:camell?ias?|c\.)\s+/i, ""));
+// The same name first, then those that start like it, and those with a photo before the others.
+function camMatches(words) {
+  const w = camWord(words), rank = c => (c.plain === w ? 0 : c.plain.startsWith(w) ? 2 : c.plain.includes(w) ? 4 : c.other.includes(w) ? 6 : 8) + (c.photos.length ? 0 : 1);
+  if (!w) return [];
+  // The name of a species also finds its varieties.
+  const kind = w.length > 4 ? c => c.from && c.from.toLowerCase().includes(w) : () => false;
+  return camSorted.filter(c => c.plain.includes(w) || c.other.includes(w) || kind(c)).map(c => [rank(c), c]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
+// Names that differ by a few letters, for whoever isn't sure how it's written.
+function camGuess(words) {
+  const w = camWord(words), limit = w.length > 9 ? 3 : w.length > 5 ? 2 : w.length > 3 ? 1 : 0, found = [];
+  for (const c of limit ? camSorted : []) {
+    const names = [c.plain, ...(c.also ? c.also.split(/, ?/).map(camPlain) : [])];
+    // While someone is still typing, the start of a name counts too.
+    const far = Math.min(...names.flatMap(n => Math.abs(n.length - w.length) <= limit ? [distance(w, n)] : n.length > w.length && w.length > 6 ? [distance(w, n.slice(0, w.length))] : []));
+    if (far <= limit) found.push([far - (c.wild ? .5 : 0) + (c.photos.length ? 0 : .2), c]);
+  }
+  return found.sort((a, b) => a[0] - b[0]).slice(0, 12).map(x => x[1]);
+}
+
+// Of 24,000 camellias only the tiles near the screen exist. All rows are equally high, so the place
+// of each is known before it's drawn. They come long before they're scrolled into view.
+const BLOCK = 60;
+const blocks = new IntersectionObserver(all => {
+  let more = false;
+  for (const { target, isIntersecting } of all) {
+    if (isIntersecting === !!target.firstChild) continue;
+    if (!isIntersecting) { target.replaceChildren(); continue; }
+    target.append(...target.items.map(c => camTile(c)));
+    for (const c of target.items) if (c.soon) { wanted.delete(c.id); wanted.add(c.id); more = true; }
+  }
+  if (more) { clearTimeout(ahead.soon); ahead.soon = setTimeout(camNews, 500); }
+}, { rootMargin: "4500px 0px" });
+function longGrid(list) {
+  const parts = [];
+  for (let n = 0; n < list.length; n += BLOCK) { const b = el("div", null, "grid block"); b.items = list.slice(n, n + BLOCK); parts.push(b); }
+  return parts;
+}
+function sizeBlocks() {
+  const all = $("camgrid").querySelectorAll(".block");
+  if (!all.length || !all[0].clientWidth) return;
+  const columns = getComputedStyle(all[0]).gridTemplateColumns.split(" "), row = parseFloat(columns[0]) + 86;
+  $("camgrid").style.setProperty("--row", row + "px");
+  for (const b of all) { const rows = Math.ceil(b.items.length / columns.length); b.style.height = rows * row + (rows - 1) * 12 + "px"; }
+}
+new ResizeObserver(sizeBlocks).observe($("camgrid"));
 
 let camAsk = 0;
 async function drawCamellias() {
@@ -3519,7 +3785,7 @@ async function drawCamellias() {
   if (!CAM.size) return box.replaceChildren(el("p", T.noguide, "soft"));
   $("camtext").textContent = gather ? T.gather2 : T.cam2(CAM.size);
   const chips = (id, key, items) => $(id).replaceChildren(...items.map(([value, text, art]) => {
-    const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; drawCamellias(); });
+    const b = button(text, art ? "art" : null, () => { camFilter[key] = camFilter[key] === value ? "" : value; $("camletters").scrollLeft = 0; drawCamellias(); });
     if (art) b.prepend(art);
     b.setAttribute("aria-pressed", camFilter[key] === value);
     return b;
@@ -3527,20 +3793,29 @@ async function drawCamellias() {
   const dot = c => { const i = el("i"); i.style.background = PAINT[c][0]; return i; }, icon = form => { const img = el("img"); img.alt = ""; img.src = drawFlower({ color: "p", form }); return img; };
   chips("camcolors", "color", [["", T.camall], ..."wlprdyv".split("").map(c => [c, T.camcolors[c], dot(c)])]);
   chips("camforms", "form", [["", T.camanyform], ..."1saprfd".split("").map(f => [f, T.camforms[f], icon(f)])]);
-  chips("cammore", "more", [["", T.camany], ["park", T.campark], ["photo", T.camphoto], ["two", T.camtwo], ["scent", T.camscent]]);
-  const words = camPlain(camWords), more = { "": () => true, park: c => c.park, photo: c => c.photos.length, two: c => c.pattern, scent: c => c.scent }[camFilter.more];
-  const list = camSort((words ? camMatches(camWords) : [...CAM.values()]).filter(c => (!camFilter.color || c.color === camFilter.color) && (!camFilter.form || c.form === camFilter.form) && more(c)));
-  const grid = el("div", null, "grid"), marks = new Map(), jump = $("camletters"), letter = c => (c.plain[0] || "#").toUpperCase();
+  chips("cammore", "more", [["photo", T.camphoto], ["", T.camany], ["wild", T.camwild], ["park", T.campark], ["two", T.camtwo], ["scent", T.camscent]]);
+  const words = camWord(camWords), more = { "": () => true, wild: c => c.wild, park: c => c.park, photo: c => words || c.photos.length, two: c => c.pattern, scent: c => c.scent }[camFilter.more];
+  const fits = c => (!camFilter.color || c.color === camFilter.color) && (!camFilter.form || c.form === camFilter.form) && more(c);
+  const list = (words ? camMatches(camWords) : camSorted).filter(fits), guesses = words.length > 3 && !list.length ? camGuess(camWords) : [];
+  const parts = [], jump = $("camletters"), marks = [], letter = c => /^[a-z]/.test(c.plain) ? c.plain[0].toUpperCase() : "#";
   jump.hidden = !!words || list.length < 60;
-  grid.append(...list.flatMap(c => {
-    const top = [];
-    if (!jump.hidden && !marks.has(letter(c))) { const h = el("h2", letter(c), "letter"); marks.set(letter(c), h); top.push(h); }
-    return [...top, camTile(c, true)];
-  }));
-  jump.replaceChildren(...[...marks].map(([a, h]) => button(a, null, () => h.scrollIntoView({ block: "start" }))));
+  if (jump.hidden) parts.push(...longGrid(list));
+  else for (let n = 0; n < list.length;) {
+    let end = n;
+    while (end < list.length && letter(list[end]) === letter(list[n])) end++;
+    const h = el("h2", letter(list[n]), "letter");
+    marks.push(h);
+    parts.push(h, ...longGrid(list.slice(n, end)));
+    n = end;
+  }
+  jump.replaceChildren(...marks.map(h => button(h.textContent, null, () => h.scrollIntoView({ block: "start" }))));
+  blocks.disconnect();
+  box.replaceChildren(...(guesses.length ? [] : [el("p", T.camcount(list.length), "soft")]), ...parts);
+  if (guesses.length) box.append(el("h2", T.camguess, "letter"), ...longGrid(guesses));
+  sizeBlocks();
+  box.querySelectorAll(".block").forEach(b => blocks.observe(b));
   const narrowed = camFilter.color || camFilter.form || camFilter.more;
-  box.replaceChildren(el("p", T.camcount(list.length), "soft"), grid);
-  if (narrowed) box.append(button(T.camshowall, "wide", () => { Object.assign(camFilter, { color: "", form: "", more: "" }); drawCamellias(); }));
+  if (narrowed && !words) box.append(button(T.camshowall(CAM.size), "wide", () => { Object.assign(camFilter, { color: "", form: "", more: "" }); drawCamellias(); scrollTo(0, 0); }));
   // The rest of the register, as soon as the typing stops.
   const ask = ++camAsk;
   if (words.length < 2) return;
@@ -3552,11 +3827,11 @@ async function drawCamellias() {
     const reply = await fetch("/register?q=" + encodeURIComponent(camWords)), found = await reply.json();
     if (!reply.ok || ask !== camAsk) return;
     if (!found.all) return rest.append(el("p", T.camwait, "soft"));
-    const others = found.rows.map(fromRegister).filter(c => !list.includes(c)), more = el("div", null, "grid");
+    // Other names of the same variety, which only the server knows.
+    const others = found.rows.filter(([id, also]) => also && CAM.has(id) && !list.includes(CAM.get(id))), more = el("div", null, "grid");
     if (!others.length) return;
-    more.append(...others.map(camTile));
-    rest.append(el("h2", T.camregister, "letter"), el("p", T.camregister2(found.all), "soft"), more);
-    if (found.found > found.rows.length) rest.append(el("p", T.cammany(found.found), "soft"));
+    more.append(...others.map(([id, also]) => { const b = camTile(CAM.get(id)); b.querySelector(".d").textContent = T.also + also; return b; }));
+    rest.append(el("h2", T.camothers, "letter"), more);
   } catch {}
 }
 
@@ -3574,14 +3849,19 @@ async function drawCamellia() {
     hero.disabled = !photo;
     if (!photo) hero.append(el("span", seeking ? T.camseek : T.camdrawn, "tag"));
     hero.onclick = () => { view(c.name, c.photos); turn(at); };
+    sign(n);
+    row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
+  };
+  // Who took it. Once that's known, the large version is looked up too.
+  const sign = n => {
+    const photo = c.photos[n];
     by.replaceChildren();
-    if (photo && photo.far) {
-      const link = el("a", T.photo + (photo.credit ? photo.credit + ", " : "") + "International Camellia Register");
+    if (photo && (photo.far || photo.brief || c.wild)) {
+      const link = el("a", T.photo + (photo.credit || "") + (c.wild ? "" : (photo.credit ? ", " : "") + "International Camellia Register"));
       link.href = photo.page || registerPage(c); link.target = "_blank"; link.rel = "noopener";
       by.append(link);
       if (photo.register && !photo.medium && !photo.asked) { photo.asked = true; askPhotos(c, n).then(() => { if (flower === c && at === n && photo.medium) sharpen(photo); }); }
     }
-    row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n));
   };
   // The large version replaces the small one once it has arrived.
   const sharpen = photo => {
@@ -3595,39 +3875,50 @@ async function drawCamellia() {
     row.hidden = c.photos.length < 2;
     if (keep) row.querySelectorAll("button").forEach((b, k) => b.setAttribute("aria-pressed", k === n)); else show(n);
   };
-  if (!c.full && (c.wide || c.soon || (c.photos[0] && c.photos[0].far))) {
+  if (!c.full && !c.wild && !(c.photos[0] && c.photos[0].id)) {
     seeking = true;
     const some = c.photos.length, first = c.photos[0];
-    askPhotos(c).then(() => { seeking = false; c.wide = 0; c.full = !(c.photos[0] && c.photos[0].early); if (flower === c && (!some || c.photos.length > some || c.photos[0] !== first)) paint(at, !!some && c.photos[0] === first); });
+    askPhotos(c).then(() => {
+      seeking = false; c.wide = 0; c.full = !(c.photos[0] && c.photos[0].early);
+      if (flower !== c) return;
+      const same = !!some && c.photos[0] === first;
+      if (!same || c.photos.length > some) paint(at, same);
+      if (same) sign(at);
+    });
   }
   paint(0);
   media.append(hero, row, by);
-  const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid";
-  words.append(el("h2", c.name), el("p", (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""), "latin"));
+  const names = el("div", null, "names"), words = el("div"), simple = /^[a-z]+$/.test(c.from || "") && c.from !== "hybrid", latin = el("p", null, "latin");
+  const fillLatin = () => { latin.textContent = c.wild ? T.camwildone : (simple ? speciesText(c.from) : "Camellia") + " \u2018" + c.name.replace(/ \(.*\)$/, "") + "\u2019" + (c.ja ? "  " + c.ja : ""); };
+  fillLatin();
+  words.append(el("h2", c.name), latin);
   if (c.also) words.append(el("p", T.also + c.also, "soft"));
   names.append(words);
-  const facts = el("dl", null, "facts"), story = el("section"), group = camGroup(c.from);
+  const facts = el("dl", null, "facts"), story = el("section"), group = c.wild ? wildGroup(c) : camGroup(c.from);
   const table = (box, rows) => box.replaceChildren(...rows.filter(x => x[1]).map(([name, value]) => { const d = el("div"); d.append(el("dt", name), el("dd", value)); return d; }));
   const bare = s => s && s.replace(/^'([^']+)'$/, "$1"), local = s => prefs.lang === "it" ? s.replace(/(\d)\.(\d)/g, "$1,$2") : s;
   // First what the app knows, then again with what its description adds.
   const fillFacts = (f, mean) => {
     const size = T.camsizes[c.size];
-    table(facts, [[T.camcolor, colorText(c)], [T.camsize, f.wide ? local((size ? size.split(",")[0] + ", " : "") + f.wide + " cm") : size], [T.campetals, f.petals],
+    if (c.wild) table(facts, [[T.camcolor, colorText(c)], [T.camsize, c.across && local(c.across) + " cm"], [T.campetals, c.petals], [T.camseason, monthsText(c.months)], [T.camscent2, c.scent && T.yes],
+      [T.camtall, c.tall && local(c.tall) + " m"], [T.camhigh, c.high && c.high + " m"], [T.camhome, homeText(c.range)]]);
+    else table(facts, [[T.camcolor, colorText(c)], [T.camsize, f.wide ? local((size ? size.split(",")[0] + ", " : "") + f.wide + " cm") : size], [T.campetals, f.petals],
       [T.camseason, c.season && upper(c.season.length > 1 ? T.camrange(T.camseasons[c.season[0]], T.camseasons[c.season[1]]) : T.camseasons[c.season])], [T.camscent2, c.scent && T.yes],
       [T.camgrowth, f.growth && f.growth.length && upper(f.growth.map(g => T.camgrows[g]).join(", "))], [T.camleaves, f.leaves && T.camleaves2],
       [T.camstrong, [f.hardy && T.camhardy, f.sun && T.camsun].filter(Boolean).join(", ")], [T.camspecies, speciesText(c.from)], [T.camsee, c.park && T.camsee2], [T.camstate, c.gone && c.gone !== "no" && T.camgone]]);
-    const origin = el("dl", null, "facts"), kin = camKin(c, f), parts = [el("h3", T.camstory), origin];
+    const origin = el("dl", null, "facts"), kin = camKin(c, f), parts = [el("h3", T.camstory)];
     table(origin, [[T.camby, f.by], [f.from && f.from.includes("\u00d7") ? T.camparents : T.camseed, bare(f.from)], [T.camsport, bare(f.sport)], [T.camsports, f.sports && f.sports.join(", ")],
       [T.camfirst, f.first], [T.camsince, c.year], [T.camland, T.camlands[c.land] || c.land], [T.cammean, mean && "\u201c" + mean + "\u201d"], [T.camprizes, f.prizes && f.prizes.join(", ")]]);
-    if (kin.length) { const r = el("div", null, "row"); r.append(...kin.map(camTile)); parts.push(el("p", T.camkin, "soft"), r); }
-    story.replaceChildren(...(origin.children.length ? parts : []));
+    if (origin.children.length) parts.push(origin);
+    if (kin.length) { const r = el("div", null, "row"); r.append(...kin.map(camTile)); parts.push(el("p", c.wild ? T.camchildren : T.camkin, "soft"), r); }
+    story.replaceChildren(...(origin.children.length || (c.wild && kin.length) ? parts : []));
   };
   fillFacts(c.text ? camFacts(c.text) : {}, c.mean);
   body.append(names, facts);
   // The months of flowering, from October to May.
-  const months = new Set([...(c.season || (group === "s" ? "e" : ""))].flatMap(x => ({ e: [0, 1, 2], m: [3, 4], l: [5, 6] })[x]));
+  const months = c.wild ? barMonths(c.months) : new Set([...(c.season || (group === "s" ? "e" : ""))].flatMap(x => ({ e: [0, 1, 2], m: [3, 4], l: [5, 6] })[x]));
   if (months.size) {
-    if (months.has(0) && months.has(5)) [3, 4].forEach(m => months.add(m));
+    if (!c.wild && months.has(0) && months.has(5)) [3, 4].forEach(m => months.add(m));
     const bar = el("div", null, "months");
     bar.append(...T.camletters.map((letter, m) => { const i = el("i", letter); if (months.has(m)) i.className = "on"; return i; }));
     bar.setAttribute("aria-hidden", "true");
@@ -3641,10 +3932,10 @@ async function drawCamellia() {
     body.append(el("h3", T.camform), how);
   }
   // Its kind of camellia, and how to grow it.
-  const [title, about, place, cold] = T.camkind[group], care = el("ul", null, "care");
+  const [title, plain, place, cold] = T.camkind[group], about = c.wild ? c[prefs.lang] || (/^[xy]$/.test(group) ? "" : plain) : plain, care = el("ul", null, "care");
   care.append(...[[T.camsoil, T.camsoil2], [T.camplace, place], [T.camwater, T.camwater2], [T.camprune, T.camprune2], [T.camcold, cold]].map(([name, words]) => { const li = el("li"); li.append(el("b", name + ". "), words); return li; }));
   const kind = el("section"), text = el("section"), species = ({ j: "camellia japonica", s: "camellia sasanqua", t: "camellia sinensis" })[group];
-  kind.append(el("h3", title), el("p", about, "text"));
+  if (about) kind.append(el("h3", c.wild ? T.camabout : title), el("p", about, "text"));
   if (species) loadGuide().then(() => { if (G.has(species)) kind.append(button(T.camguide, "quiet", () => openThing(G.get(species), "camellia"))); });
   body.append(story, kind, el("h3", T.camcare), care, text);
   await loadCamellias();
@@ -3657,7 +3948,7 @@ async function drawCamellia() {
   }
   const credit = el("p", null, "soft"), link = el("a", "International Camellia Register");
   link.href = registerPage(c); link.target = "_blank"; link.rel = "noopener";
-  credit.append(T.camcredit, link, ", CC BY 4.0.");
+  if (c.wild) credit.append(T.camwildcredit); else credit.append(T.camcredit, link, ", CC BY 4.0.");
   body.append(credit);
   card.append(media, body);
   const deckbox = el("div", null, "single");
@@ -3666,8 +3957,9 @@ async function drawCamellia() {
   box.replaceChildren(top, deckbox);
   // What was published about it, in English.
   const tell = words => { if (words) text.append(el("h3", T.camtext), el("p", words, "text")); };
+  if (c.wild) return;
   if (c.text) return tell(c.text);
-  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) { c.text = r.text || ""; c.mean = r.mean; } if (c.text && flower === c) { fillFacts(camFacts(c.text), c.mean); tell(c.text); } } } catch {}
+  try { const reply = await fetch("/register?id=" + encodeURIComponent(c.id)); if (reply.ok) { const r = await reply.json(); if (r.ready) for (const key of ["text", "mean", "ja", "year", "land", "gone"]) if (r[key]) c[key] = r[key]; if (flower === c) fillLatin(); if (c.text && flower === c) { fillFacts(camFacts(c.text), c.mean); tell(c.text); } } } catch {}
 }
 $("camsearch").oninput = () => { camWords = $("camsearch").value; drawCamellias(); toResults($("camgrid")); };
 $("camsearch").onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
@@ -3773,10 +4065,10 @@ const LASTING = ["id", "name", "also", "from", "ja", "year", "land", "color", "s
 function itemOf(x) {
   if (isFind(x)) return { k: "f", id: x.id };
   if (x.key) return { k: "t", id: x.key };
-  if (CAM.has(x.id)) return { k: "c", id: x.id };
+  if (CAM.has(x.id) && !x.more) return { k: "c", id: x.id };
   const c = {}, p = x.photos[0];
   for (const field of LASTING) if (x[field]) c[field] = x[field];
-  if (p) c.photos = [{ small: p.small, far: p.far, early: p.early, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
+  if (p) c.photos = [{ small: p.small, far: p.far, early: p.early, brief: p.brief, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
   return { k: "c", id: x.id, c };
 }
 // The trees, camellias and finds of a playlist.
@@ -3916,7 +4208,7 @@ async function drawPlaylist() {
   }));
   box.replaceChildren(...parts);
   // Photographs of varieties that were added before the server had looked for them.
-  for (const c of things.filter(x => isCam(x) && x.wide && !x.photos.length)) {
+  for (const c of things.filter(x => isCam(x) && (x.wide || x.soon) && !x.photos.length)) {
     await askPhotos(c);
     if (shown !== "playlist" || openList !== l.id) return;
     if (!c.photos.length) continue;
@@ -3928,7 +4220,7 @@ async function drawPlaylist() {
 
 // Fills a playlist: in the guide and among the camellias, every tap adds or removes one.
 function fill(l, where) {
-  gather = l.id; whole(); camWords = ""; Object.assign(camFilter, { color: "", form: "", more: "" }); places.camellias = 0;
+  gather = l.id; whole(); camWords = ""; camReset(); places.camellias = 0;
   go(where);
 }
 function tick(b, on) {
@@ -6628,6 +6920,127 @@ CAMELLIAS = read_camellias(r"""# Camellia varieties: those with a free picture, 
 21612|Zaotaohong||reticulata||1930|China|r|||p|m|e|||91923376
 21634|Zhangjia Cha|Chang's Temple|reticulata||1950|China|l|||s|V|ml||y|
 21711|Zoraide Vanzi||japonica||1866|Italy|l|w|s|d|M|||y|
+""")
+
+WILD = read_wild(r"""# Wild species of Camellia. Name, height, flower, months, altitude and places come from the Flora of China, volume 12 (2007),
+# for the species that grow there. The rest is common knowledge about well-known garden plants.
+# name|other names|colour|width of the flower in cm|petals|months|scented|height in m|altitude in m|places|about it in English|in Italian|pictures
+# Places: codes of countries, with Chinese provinces. Pictures: numbers on Commons, or number.type:licence:author on iNaturalist.
+# A ~ means that no flower is to be seen, so that the quiz leaves it out.
+chrysanthoides||y|4|9|12||1.5–5|100–800|CN: Guangxi|||613582466.jpg:by-nc:江国彬;53508034
+micrantha||y|1.5–2.5|6–8|12-1||2–3|100–400|CN: Guangxi|||770116111.jpg:by-nc-sa:YuHang Xue
+impressinervis||y|5|11–12|1-3||1.5–5|100–500|CN: Guangxi|Waxy yellow flowers above large leaves with deeply sunken veins, which give it its name.|Fiori gialli e cerosi sopra grandi foglie con le nervature molto incavate, da cui viene il nome.|91925534;751248513.jpg:by-nc:王學哲;112993469.jpeg:by-nc-nd:Sunnetchan;129783229~
+petelotii|chrysantha, nitidissima|y|5–6|10–14|11-2||1.5–5|100–900|CN: Guangxi; VN|The most famous yellow camellia: in China it's called the golden camellia. In gardens it's usually sold as C. nitidissima or C. chrysantha. Breeders have crossed it for decades to bring yellow into garden camellias.|La camelia gialla più famosa: in Cina la chiamano camelia dorata. Nei giardini si trova di solito come C. nitidissima o C. chrysantha. I vivaisti la incrociano da decenni per portare il giallo nelle camelie da giardino.|91906694;710219899.jpg:by-nc:Gaspard François;129421948;126005260
+euphlebia||y||7–9|12||2–5|100–500|CN: Guangxi; VN|Yellow flowers and very large leaves. Its name means "with fine veins".|Fiori gialli e foglie molto grandi. Il nome significa "dalle belle nervature".|41946260;91925532;41947240;41943539
+fascicularis||y|3.5–4.5|7–8|12||2–8|300–1800|CN: Yunnan|||394014613.jpeg:by-nc~:江国彬
+huana|liberofilamenta|y|3–3.5|7–9|2||1–3|600–800|CN: Guangxi, Guizhou|||459376503.jpeg:by-nc:hm;349122209.jpeg:by-nc:江国彬;766704224.jpg:by-nc:江国彬
+flavida||y||7–13|11-1||1–3.5|100–500|CN: Guangxi|||667686213.jpg:by-nc~:Stargazer
+indochinensis|limonia|y|1–3.5|8–9|12-1||1–4|100–400|CN: Guangxi; VN|||67278757;455072530.jpg:by-nc-nd:梨子;613582617.jpg:by-nc:江国彬
+pingguoensis||y|1.5–4.5|7–8|12-1||1–3|100–500|CN: Guangxi|||
+tachangensis|quinquelocularis|w|4–6|10–13|10-1||7–15|900–2300|CN: Chongqing, Guangxi, Guizhou, Sichuan, Yunnan|||450739334.jpeg:by-nc:江国彬
+grandibracteata||w|4–5|7–9|11||6–12|1700–1900|CN: Yunnan|||
+kwangsiensis||w||8–10|11-12||3–6|1500–1900|CN: Guangxi, Yunnan|||
+taliensis|irrawadiensis|w|5|7–10|10-11||2–8|1300–2700|CN: Yunnan; MM; TH|A close relative of the tea plant. In Yunnan its leaves are made into tea as well.|Parente stretta della pianta del tè. Nello Yunnan si fa il tè anche con le sue foglie.|150380593.jpg:by-nc:Colin Ogle;12732637;12732635
+crassicolumna|makuanica|w|4–5.5|9–12|11-12||5–15|1600–2500|CN: Guizhou, Yunnan|||
+gymnogyna|glaberrima|w|4|6–8|12-1||3–10|1000–1800|CN: Guangdong, Guangxi, Guizhou, Yunnan|||
+costata|kwangtungensis|w||6–8|1-2||3–10|700–1100|CN: Guangdong, Guangxi, Guizhou|||458032153.jpeg:by-nc:江国彬
+leptophylla||w||7–9|11-12||2–5|600–900|CN: Guangxi|||
+fangchengensis||w|2–3|5–7|11-12||3–5|200–400|CN: Guangxi|||
+ptilophylla||w|2.5–3|5–8|12||1–6|200–500|CN: Guangdong, Hunan|Called cocoa tea: its leaves contain theobromine, as cocoa does, and almost no caffeine.|Detta tè del cacao: le sue foglie contengono teobromina, come il cacao, e quasi niente caffeina.|
+sinensis|thea, bohea|w|2.5–3.5|6–8|10-2||1–9|100–2200|CN; TW; JP; KR; IN; LA; MM; TH; VN|All true tea, green, black and oolong, is made from its leaves. The small white flowers open in autumn and winter.|Tutto il vero tè, verde, nero e oolong, si fa con le sue foglie. I piccoli fiori bianchi si aprono in autunno e in inverno.|87086.jpg:by-nc-sa:Arthur Chapman;75816.jpg:by-nc-sa:Seongbin Im;2301171.JPG:by-nc:jrazanatsoa
+longipedicellata||w|4.5|9|12-2||1–2|200|CN: Guangxi|||633248375.jpg:by-nc:Guanning Liu
+hekouensis||w||7|11-12||3–4.5|300–500|CN: Yunnan|||
+gracilipes||w||7|11-12||1.8–3|100–300|CN: Guangxi; VN|||
+longissima||w||7–8|12||3.5–5|400–500|CN: Guangxi|||
+amplexifolia||y||5–6|5-6||4|1100|CN: Hainan|Tiny yellow flowers in early summer, and leaves that clasp the stem.|Minuscoli fiori gialli all'inizio dell'estate e foglie che abbracciano il ramo.|
+pilosperma||w|2–2.5|5–7|1-2||1–3|100–500|CN: Guangxi|||
+gilbertii||w||5–6|11-12||2||CN: Yunnan; VN|||
+parviflora||w|0.8–1|5–6|4-5||3|300–500|CN: Hainan|||
+xanthochroma|||1–1.2|6–8|7-8||2–4|100–200|CN: Hainan|||
+stuartiana||w||5–7|2-3||2–6|1500|CN: Yunnan|||
+forrestii||w|1.5–2.5|5–6|11-5||1–8|1200–3200|CN: Yunnan; VN|||622044451.jpg:by-nc:adam-morris05;355396938.jpeg:0:iNaturalist user;67089976~
+crassipes||w||5–6|2-3||1.5–12|900–2500|CN: Yunnan|||67012497;67012499~
+cuspidata||w|2–3|5–7|12-4||1–5|100–2200|CN|A slender shrub with small white flowers and copper young leaves. Crossed with C. saluenensis it gave the well-known 'Cornish Snow'.|Un arbusto snello con piccoli fiori bianchi e foglie giovani color rame. Incrociata con C. saluenensis ha dato la nota 'Cornish Snow'.|472212291.jpg:by-nc:JIN Pin-Tsen;128025651.jpeg:by-nc:MP Zhou;472212387.jpg:by-nc:JIN Pin-Tsen;351064860.jpg:by-nc:MP Zhou
+viridicalyx|||1–2||1-3||1–3|100–900|CN: Guangxi, Guizhou, Hunan|||770111839.jpg:by-nc-sa~:YuHang Xue
+glabricostata||w||5|1||1–5|200–300|CN: Guangxi; VN|||
+longicalyx||w|3–3.5|5|2-3||1–4|200–300|CN: Fujian, Guangxi|||
+synaptica|longicarpa|w|2–2.5|5–6|2-3||1–6|500–1700|CN: Hunan, Sichuan, Yunnan|||
+costei|dubia|w||5|2-3||1.5–5|400–1500|CN: Guangxi, Guizhou, Hubei, Hunan, Sichuan, Yunnan|||422216425.jpg:by-nc~:Stargazer
+tsaii||w|2.5|5|2-3||1–7.5|1500–2600|CN: Yunnan; MM; VN|Small white flowers on drooping branches, with narrow, shiny, wavy leaves.|Piccoli fiori bianchi su rami ricadenti, con foglie strette, lucide e ondulate.|176553741.jpeg:by-nc:Ben Cheah;187060339.jpg:by-nc:Nicolas Schwab;624122420.jpg:by-nc~:Libertad_Jiangtao
+lutchuensis||w||5–6|1-3|y|2–3|400–1400|CN: Guangxi; HK; TW; JP|One of the most strongly scented camellias. Many scented garden varieties descend from it.|Una delle camelie più profumate. Da lei discendono molte varietà profumate da giardino.|4226009.JPG:by-nc:Phil Bendle;64940687;64940630;67197886~
+rosthorniana|Cupido, Elina, buxifolia, lipoensis|w|1.2–1.5|5–7|2-3||1.5–3|600–1400|CN: Guangxi, Guizhou, Hubei, Hunan, Sichuan|In shops it's nearly always 'Cupido', also called 'Elina': a compact, upright form about 1.5 m tall, with pink buds and many small white flowers in spring. It's a good plant for a pot.|Nei vivai è quasi sempre 'Cupido', detta anche 'Elina': una forma compatta ed eretta, alta circa 1,5 m, con boccioli rosa e tanti piccoli fiori bianchi in primavera. È adatta al vaso.|342525262.jpeg:by-nc:zhangqianyi
+euryoides|nokoensis, theiformis|w|1.5|5|3-5||1–4|300–1500|CN: Fujian, Guangdong, Hunan, Jiangxi, Sichuan; TW|A small-leaved shrub with little white flowers. The plants of Taiwan are also called C. nokoensis.|Un arbusto a foglie piccole con fiorellini bianchi. Le piante di Taiwan sono dette anche C. nokoensis.|113174550.jpeg:by-nc:小铖/Smalltown;187060403.jpg:by-nc:Nicolas Schwab;474075471.jpeg:by:Cheng-Te Hsu
+trichoclada||w|2|5–6|11-12||1–2|200–800|CN: Fujian, Zhejiang|||653446494.jpg:by-nc:駿;382407727.jpeg:by-nc:魏伊宁;633214857.jpg:by-nc:yii
+fraterna||w|2.5–4|5–6|2-3|y|1–4|300–1100|CN: Anhui, Fujian, Henan, Jiangsu, Jiangxi, Zhejiang|Clusters of small flowers along the branches. It's a parent of many garden varieties with small flowers.|Grappoli di piccoli fiori lungo i rami. È tra i genitori di molte varietà da giardino a fiore piccolo.|529169570.jpg:by-nc:Lin, Zhanyi;620178430.jpg:by-nc:Guanning Liu;2247908;624880475.jpg:by-nc-nd:利刃
+transarisanensis|handelii|w|2.5|5–6|3||1.5–3|500|CN: Fujian, Guangxi, Guizhou, Hunan, Jiangxi, Yunnan; TW|A slender shrub with small leaves and small white flowers.|Un arbusto snello con foglie piccole e piccoli fiori bianchi.|347042137.jpeg:0:iNaturalist user;109804887.jpeg:by-nc:小铖/Smalltown;369670392.jpeg:by-nc:小铖/Smalltown
+tsingpienensis||w||5|10-12||2–6|800–1900|CN: Guangxi, Guizhou, Yunnan; VN|||
+cupiformis|||||1||3|1600|CN: Yunnan|||
+elongata||w|2–2.5|5–7|10-12||2–6|1000–1800|CN: Sichuan|||
+punctata||w||5–7|2||1–4|1500–2700|CN: Sichuan|||476417085.jpeg:by-nc:michael-ma
+lawii||w||5|2-3||1–3|1000|CN: Guizhou, Hubei, Sichuan|||
+villicarpa||w|1–1.5|5|2-3||2–4|900–1100|CN: Sichuan|||
+assimiloides||w||5–8|12||3–8|800|CN: Guangdong, Hunan|||
+candida||w||5–6|11||1–5|100–200|CN: Yunnan|||770114051.jpg:by-nc-sa:YuHang Xue
+caudata|assimilis, axillaris|w||5–7|10-1||2–8|400–1400|CN; TW; IN; MM; NP; VN|||474075388.jpeg:by:Cheng-Te Hsu;456950898.jpeg:by-nc:alanyip;112597500.jpg:by:Toby Y
+salicifolia||w||5–6|11||3–6|300–800|CN: Fujian, Guangdong, Guangxi, Jiangxi; HK; TW|Its name means "with willow leaves": they are long, narrow and softly hairy.|Il nome significa "a foglie di salice": sono lunghe, strette e coperte di peluria morbida.|474075318.jpeg:by:Cheng-Te Hsu;270078566.jpeg:by-nc:Grace Jan;357171224.jpeg:by-nc:羅元甫;469243861.jpg:by-nc:Ocean Fleskes
+melliana||w|1.5|5–6|3-4||1–1.7|400–700|CN: Guangdong|||109718012.jpeg:by-nc:小铖/Smalltown;347086197.jpg:by-nc:桃子
+cordifolia||w||5–7|11-1||1–8|300–1700|CN: Fujian, Guangdong, Guangxi, Guizhou, Hunan, Jiangxi, Yunnan|||152288988.jpeg:by-nc:小铖/Smalltown
+pubifurfuracea||w||5–7|10-11||2–5|600–800|CN: Guangxi|||
+yunnanensis|henryana|w|3–5|7–12|11-3||1–5|1100–3200|CN: Guizhou, Sichuan, Yunnan|White flowers with a broad brush of yellow stamens, on a shrub from the mountains of south-west China.|Fiori bianchi con un ampio pennello di stami gialli, su un arbusto delle montagne della Cina sud-occidentale.|344152928.jpg:by-nc-nd:James Gaither;91921155;2156649.JPG:by-nc:Phil Bendle;30162184
+tenii||w|1.5|6–7|10-11||1–3|400–1500|CN: Yunnan|||
+szechuanensis||w|4–5|6–8|1-3||1–4|1200–1800|CN: Sichuan|||
+paucipunctata||w||6–7|12-1||6–12|300|CN: Hainan|||
+gaudichaudii|||||12-1||3–5||CN: Guangxi, Hainan; VN|||
+granthamiana|albogigas|w|10–14|8–10|12-1||3–9|100–300|CN: Guangdong; HK|It has some of the largest flowers of all wild camellias. It was discovered in Hong Kong in 1955 and is named after the governor of that time.|Ha fiori tra i più grandi di tutte le camelie selvatiche. Fu scoperta a Hong Kong nel 1955 e porta il nome del governatore di allora.|153484025;8952033;2380761~
+crapnelliana||w|4–10|6–8|12-1||2–10|100–800|CN: Fujian, Guangdong, Guangxi, Jiangxi, Zhejiang; HK|A small tree with smooth rust-coloured bark, large white flowers, and round fruits up to 12 cm wide.|Un alberello con la corteccia liscia color ruggine, grandi fiori bianchi e frutti rotondi larghi fino a 12 cm.|336222468.jpg:by-nc-nd:James Gaither;336214309.jpeg:0:iNaturalist user;2422544~;6629614.jpeg:by-nc-nd~:Sunnetchan
+furfuracea||w|2–3.5|7–10|11-12||2–7|100–1000|CN: Fujian, Guangdong, Guangxi, Hainan, Hunan, Jiangxi; TW; LA; VN|||246675138.jpeg:by-nc:H.T.Cheng;101708757.jpeg:by-nc:H.T.Cheng;650631649.jpg:by-nc~:ctt24000
+wardii||w|3.5–4.5|6–8|11-12||2–6|400–2600|CN: Yunnan; MM|||
+szemaoensis||w||7|2-3||2–5|700–2000|CN: Yunnan|||
+pachyandra||w||5|4||5–12|1400–1900|CN: Yunnan|||
+mileensis||w|2–3|7–8|3||2|1100–1300|CN: Yunnan|||
+pubipetala||y|5–6|9–13|1-2||1.5–5.5|200–400|CN: Guangxi|||667692332.jpg:by-nc~:Stargazer
+luteoflora||y|1–1.8|7–9|10-11||1.2–5.5|900–1100|CN: Guizhou|||
+tuberculata|chungkingensis|w|4|7–8|11-12||1–5|500–800|CN: Guizhou, Sichuan|||621435218.jpg:by-nc:通通
+pyxidiacea||w|5–6|6–8|11-12||2–5|700–1200|CN: Guizhou, Yunnan|||766276896.jpg:by-nc~:江国彬
+anlungensis||w|4–5|9–10|11-12||2–5|400–1300|CN: Guangxi, Guizhou, Yunnan|||
+ilicifolia||w||5–6|12-1||2–10|700–1300|CN: Guizhou|||462064731.jpeg:by-nc~:江国彬
+rhytidocarpa|lipingensis|w|2.5–4|5–6|11||3–10|500–1500|CN: Guangxi, Guizhou, Hunan|||107498643.jpg:by-nc:roby
+parvimuricata||w|3|7|12-2||1.5–3|500–1100|CN: Chongqing, Guizhou, Hubei, Hunan|||
+hongkongensis||r||6–7|12-1||2–10|200–300|CN: Guangdong; HK|The only camellia with red flowers that grows wild in Hong Kong.|L'unica camelia a fiori rossi che cresce selvatica a Hong Kong.|145438360;246678333.jpeg:by-nc:H.T.Cheng;145438366;7519479
+azalea|changii|r|8–10|6–9|||1–2.5|100–500|CN: Guangdong|It flowers in summer too, and on and off through most of the year, unlike nearly all other camellias. That's why breeders cross it so much. In the wild it's very rare.|Fiorisce anche d'estate, a più riprese per gran parte dell'anno, al contrario di quasi tutte le altre camelie. Per questo i vivaisti la incrociano così tanto. In natura è molto rara.|595504351.jpg:by-nc:Zhuo-Ni Chen;168182989.jpg:by-nc:Helena WANG;346202763.jpeg:by-nc-nd:Sunnetchan;458776158.jpg:by-nc:Cuifen Pui
+subintegra||p|5–8|5–7|11-12||3–8|700–1100|CN: Guangdong, Hunan, Jiangxi|||
+chekiangoleosa||r|7–10|6–8|11-12||3–8|500–1300|CN: Anhui, Fujian, Hunan, Jiangxi, Zhejiang|Grown in eastern China for the oil in its seeds. The large round fruits turn red like apples.|Coltivata nella Cina orientale per l'olio dei suoi semi. I grandi frutti rotondi diventano rossi come mele.|476981570.jpeg:by-nc:李博恒;620208492.jpg:by-nc:Guanning Liu;710226811.jpg:by-nc~:Guanning Liu;348880272.jpg:by-nc:cbiele413
+japonica||r|6–10|6–7|1-3||1.5–6|300–1100|CN: Shandong, Zhejiang; TW; JP; KR|||114800079.jpg:by-nc:Bruno Uehara;250980259.jpg:by-nc:jessie-diver;348658060.jpg:by-nc:JODY HSIEH;52826439.png:by-nc~:onidiras-iNaturalist
+semiserrata||r|6–8|6–8|1-3||7–15|200–800|CN: Guangdong, Guangxi|A tree of southern China with bright red flowers and large round red fruits. Its seeds give oil.|Un albero della Cina meridionale con fiori rosso vivo e grandi frutti rossi e rotondi. Dai semi si ricava olio.|244639542.jpeg:by-nc:michael-ma;191471411.jpeg:by-nc:小铖/Smalltown;467591782.jpg:by-nc:桃子;422557748.jpeg:by-nc~:zhangyuhong
+edithae||r|5–6|5–6|1-3||2–7|200–1000|CN: Fujian, Guangdong, Jiangxi|Pink to red flowers, and leaves with a heart-shaped base and deeply sunken veins.|Fiori dal rosa al rosso e foglie con la base a cuore e le nervature molto incavate.|188247514.jpeg:by-nc~:Yao Li
+saluenensis||p|3|5–7|1-3||1–4|1200–2800|CN: Guizhou, Sichuan, Yunnan|Crossed with C. japonica in Cornwall in the 1920s, it gave the williamsii camellias, which flower for months.|Incrociata con C. japonica in Cornovaglia negli anni Venti, ha dato le camelie williamsii, che fioriscono per mesi.|196947005;456722071.jpg:by:Daniel Cahen;58920281.jpeg:by-nc:jaimebraschi
+pitardii||p|5–6|5–6|12-3||3–7|500–2500|CN: Guangxi, Guizhou, Hubei, Hunan, Sichuan, Yunnan|Close to C. reticulata, but smaller. Many compact garden varieties descend from it.|Vicina a C. reticulata, ma più piccola. Da lei discendono molte varietà compatte da giardino.|349121728.jpeg:by-nc:江国彬;479221006.jpeg:by-nc:江国彬;479225416.jpeg:by-nc:江国彬
+reticulata||p|7–10|5–7|1-3||4–15|1000–3200|CN: Guizhou, Sichuan, Yunnan|||613574879.jpg:by-nc:江国彬;10464834.jpg:by:Jon Sullivan;616655016.jpg:by-nc:VideosConchyta
+polyodonta||r|5–6|6–7|1-2||3–8|500–1000|CN: Guangdong, Guangxi, Hunan|Its name means "with many teeth", after the finely toothed edge of the leaves.|Il nome significa "dai molti denti", per il bordo finemente dentato delle foglie.|485804401.jpeg:by-nc:Lin, Zhanyi;622555461.jpg:by-nc:Guanning Liu;67215268~
+mairei||d|4–6|7–9|12-2||2–8|400–1800|CN: Guangdong, Guangxi, Guizhou, Hunan, Sichuan, Yunnan|||455853373.jpeg:by-nc:江国彬;455853424.jpeg:by-nc~:江国彬;157327336~
+grijsii|yuhsienensis, odorata|w|3–5|5–6|1-3|y|1–4|100–1500|CN|White scented flowers with notched petals. The plants sold as C. yuhsienensis, prized for their scent, are now counted here.|Fiori bianchi e profumati con i petali intagliati. Le piante vendute come C. yuhsienensis, apprezzate per il profumo, oggi sono contate qui.|754129586.jpg:by-nc:leekelai;22657435;17140369.jpeg:by-nc:Yao Li;705165358.jpg:by-nc:小铖/Smalltown
+fluviatilis|stenophylla|w|1.5–6|5–6|10-2||1.5–3.5|100–500|CN: Guangdong, Guangxi, Hainan; IN; MM|||67089962~;67089974~
+drupifera|vietnamensis, gauchowensis|w|6–7.5|5–8|12-1||2–8|100–700|CN: Guangdong, Guangxi, Hainan; VN|Grown in Vietnam and southern China for the oil in its seeds. C. vietnamensis is another name for it.|Coltivata in Vietnam e nella Cina meridionale per l'olio dei suoi semi. C. vietnamensis è un altro suo nome.|590990939.jpg:by-nc:好记性;595753073.jpg:by-nc:江国彬;29385518.jpeg:by-nc:Jacob Martin
+oleifera||w|4–6|5–7|12-1||1–5|500–1800|CN; LA; MM; VN|The main source of camellia oil, which is used for cooking in China. It's also one of the hardiest camellias, so breeders use it for varieties that stand more frost.|La fonte principale dell'olio di camelia, che in Cina si usa in cucina. È anche una delle camelie più resistenti al freddo, e i vivaisti la usano per ottenere varietà che reggono più gelo.|91386304.jpeg:by-nc:MP Zhou;248218641.jpg:by-nc:Stargazer;173685150.jpeg:0~:葉子;94337816.jpeg:by-nc~:MP Zhou
+kissii|kissi|w|2–3|5–8|11-12|y|1.5–5|300–2000|CN: Guangdong, Guangxi, Hainan, Yunnan; NP; BT; IN; MM; TH; LA; KH; VN|One of the most widespread wild camellias, from Nepal to Vietnam, with small scented flowers.|Una delle camelie selvatiche più diffuse, dal Nepal al Vietnam, con piccoli fiori profumati.|91921122;48370643.jpeg:by-nc-sa:James Ojascastro;12728876.jpg:by-nc:jennyshi
+brevistyla|tenuiflora, puniceiflora|w|1.5–2.5|5–7|10-12||1–3.5|200–1100|CN; TW|In Taiwan the oil from its small seeds is prized for cooking.|A Taiwan l'olio dei suoi piccoli semi è molto apprezzato in cucina.|168024418.jpg:by-nc:Han-Ting Liu;205032932.jpeg:by-nc:山羌;595486618.jpg:by-nc:Xing-Xing Tang
+transnokoensis|lutchuensis, Mount Noko camellia|w|3–4||2-3|y|2.5–4||TW|A slender upright shrub with clusters of small scented flowers that open from pink buds, and copper young leaves. It has the Award of Garden Merit of the British Royal Horticultural Society. Botanists now count it as C. lutchuensis.|Un arbusto snello ed eretto, con grappoli di piccoli fiori profumati che si aprono da boccioli rosa e foglie giovani color rame. Ha il premio Award of Garden Merit della Royal Horticultural Society britannica. I botanici oggi la considerano C. lutchuensis.|91908473;67246343~;65127568~
+minutiflora|lutchuensis var. minutiflora|w|||1-2|y|||CN: Guangxi; HK|Tiny flowers, white with some pink, along arching branches. Botanists count it as a variety of C. lutchuensis.|Fiori minuscoli, bianchi con un po' di rosa, lungo rami arcuati. I botanici la considerano una varietà di C. lutchuensis.|265936469.jpeg:by-nc:龙栩川;157319745;623941942.jpg:by-nc:blackdogto
+nitidissima|chrysantha, petelotii|y|5–6|10–14|11-2||1.5–5|100–900|CN: Guangxi; VN|The name under which the golden camellia is usually sold. Botanists now count it as C. petelotii.|Il nome con cui si vende di solito la camelia dorata. I botanici oggi la considerano C. petelotii.|91925537;61492703.jpeg:by-nc:manassas;61492694.jpeg:by-nc:manassas
+formosensis||w|||||||TW|The wild tea of Taiwan's mountain forests.|Il tè selvatico delle foreste di montagna di Taiwan.|28421449.jpeg:0:葉子;176637643.jpeg:by-nc:lecanorchis;28421461.jpeg:0~:葉子
+assamica|sinensis var. assamica|w|||||||CN: Yunnan; IN; MM; LA; TH; VN|The large-leaved tea plant of Assam and Yunnan, counted as a variety of C. sinensis. Many strong black teas come from it.|La pianta del tè a foglia grande dell'Assam e dello Yunnan, considerata una varietà di C. sinensis. Molti tè neri forti vengono da lei.|236727526.jpg:by-nc:catiscat;147710252.jpg:by-nc:SoggyBottom;765797748.jpg:by-nc~:radtklau
+sasanqua||w|||10-12|y|||JP|||103517792.jpg:by-nc:macstap;41945282;41944857;25027726
+rusticana||r|||||||JP|||402522944.jpeg:by-nc:Fabian A. Boetzl;6562232;6499154
+rosiflora||p||||||||A low arching shrub with small pink flowers, grown in gardens since the 19th century.|Un arbusto basso e arcuato con piccoli fiori rosa, coltivato nei giardini dall'Ottocento.|155693302;155693798;155693882
+amplexicaulis||r|||||||VN|In Vietnam its branches with red buds decorate homes at the lunar New Year. The name says that the base of the leaf clasps the stem.|In Vietnam i suoi rami con i boccioli rossi decorano le case per il Capodanno lunare. Il nome dice che la base della foglia abbraccia il ramo.|259793413.jpg:by-nc:leung-;395918319.jpeg:by-nc:Mathew Wan;613627723.jpg:by-nc:lichiehchung;110578019.jpeg:by-sa:Hungda
+hengchunensis|brevistyla|w|||||||TW|It grows wild only near Hengchun, at the southern tip of Taiwan. The Flora of China counts it as C. brevistyla.|Cresce selvatica solo vicino a Hengchun, sulla punta meridionale di Taiwan. La Flora of China la considera C. brevistyla.|30577294.jpg:by-nc:limlee;109727272.jpeg:0:葉子;108284286.jpg:by-nc:Mei-lien Hsu;775778183.jpg:by-nc:symlpocos
+flava||y|||||||VN|A yellow camellia from northern Vietnam.|Una camelia gialla del Vietnam del nord.|194143226;194143213
+tonkinensis||y|||||||VN|A yellow camellia from northern Vietnam.|Una camelia gialla del Vietnam del nord.|310620378.jpeg:by-nc:Son;310620376.jpeg:by-nc:Son;310620365.jpeg:by-nc:Son
+hakodae||y|||||||VN|A yellow camellia from northern Vietnam with very large leaves.|Una camelia gialla del Vietnam del nord con foglie molto grandi.|608638296.jpg:by-nc~:tuirnee
+cattienensis||r|||||||VN|||612093398.jpg:by-nc:VIETNATURE
+bugiamapensis||y|||||||VN|||593333078.jpg:by-nc:Khoi Thomas Tran
+yokdonensis||p|||||||VN|||453305560.jpg:by-nc:Vncreatures;454613038.jpeg:by-nc:Vncreatures
+chuongtsoensis||y|||||||CN: Guangxi|||697343483.jpg:by-nc:郭伯川
 """)
 
 

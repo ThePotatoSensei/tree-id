@@ -5,8 +5,8 @@ A small web app that identifies a tree from photos. It asks two services,
 their answers. The best match comes first, with its confidence, pictures, height and
 how to recognise it. Swipe for up to four other candidates, or compare any two trees side by side.
 Every tree is saved in a library on the device, where you can also keep favourites and playlists of trees and camellias. There's a guide to 650 trees and large
-shrubs, from Swiss woods to the tropics, and a quiz to learn them. A section on camellias shows 2,000 varieties by colour and flower form,
-with their origin, family and care, finds the rest of the 23,900 in the international register by name, and has its own quiz on varieties and flower forms.
+shrubs, from Swiss woods to the tropics, and a quiz to learn them. A section on camellias shows all 23,900 varieties of the international register by colour and flower form,
+with their origin, family and care, and 114 wild species. It finds names that are spelled wrong, and has its own quiz on varieties and flower forms.
 In English and Italian.
 
 It works best with a close-up of one leaf.
@@ -53,7 +53,8 @@ Edit the files in `src/`, then run `python build.py`. It writes `tree_app.py`.
 | `src/trees.txt` | The field guide: height, origin, leaves, trunk and fruits of 650 trees |
 | `src/pictures.txt` | The pictures of the guide, chosen by hand from Wikimedia Commons |
 | `src/camellias.txt` | The camellias that come with the app, with their pictures |
-| `src/camellia.js` | The camellia pages, and what they read out of the register's descriptions |
+| `src/species.txt` | The wild species of camellia, with their pictures |
+| `src/camellia.js` | The camellia pages |
 | `src/camfacts.js` | Reads breeder, parents, growth and more out of the register's descriptions |
 | `src/lists.js` | Favourites and playlists |
 | `src/login.html` | The access code page |
@@ -63,14 +64,15 @@ Each service counts by how much it recognised in the photo, so one that saw near
 can't pull down the other.
 
 The server fetches the main pictures of the guide from Wikimedia once, slowly, and keeps a
-copy of them. With the `/data` folder of the Compose file they stay there after a restart, roughly 200 MB in all, along
+copy of them. With the `/data` folder of the Compose file they stay there after a restart, roughly 500 MB in all once everything is there, along
 with the register and the camellia photographs. Without it, the copy is temporary, only as big as the container's memory allows. It also fetches the others for a phone that Wikimedia refuses, which is common
 on mobile networks.
 
 Photographs of camellias without a free picture come from the International Camellia Register, with
 the photographer's name and a link. They belong to the people who took them and are not in this repository. The server
 keeps small copies for the few people who have its access code. About 1,300 addresses are in the register's
-file already, the others and all names are looked up on its website, one visit every 5.5 seconds, as its robots.txt asks.
+file already, the others and all names are looked up on its website, one visit every 5.5 seconds, as its robots.txt asks. One round through all
+varieties takes about a day and a half and is repeated after half a year. Those that someone looks at come first, then China and Japan, which have most of the photographs.
 This is meant for private use: don't open the app to the public, and ask the register before you use its photographs in any other way.
 
 The library, the playlists and the quiz progress stay on each device.
@@ -83,6 +85,8 @@ The library, the playlists and the quiz progress stay on each device.
 - FlorID by WSL and InfoFlora
 - Camellias: Wang Y. et al. 2020, [The Dataset of Camellia Cultivar Names in the World](https://doi.org/10.5281/zenodo.4305197),
   CC BY 4.0, from the [International Camellia Register](https://camellia.iflora.cn/). The server downloads it once.
+- Wild species: facts from Min T. L. & Bartholomew B. 2007, Camellia, in the [Flora of China 12](https://www.iplant.cn/foc/pdf/Camellia.pdf). Photographs
+  from Wikimedia Commons and [iNaturalist](https://www.inaturalist.org/), some of them for non-commercial use only, with author and licence under each.
   Colour, form and size are read out of its descriptions by the app. Which varieties grow in Locarno comes
   from the leaflet of its Camellia Park. Photographs shown from the register's website belong to the people named under them
 - Pictures from Pl@ntNet and Wikimedia Commons, descriptions from Wikipedia, names

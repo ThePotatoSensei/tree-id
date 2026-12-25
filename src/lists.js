@@ -44,10 +44,10 @@ const LASTING = ["id", "name", "also", "from", "ja", "year", "land", "color", "s
 function itemOf(x) {
   if (isFind(x)) return { k: "f", id: x.id };
   if (x.key) return { k: "t", id: x.key };
-  if (CAM.has(x.id)) return { k: "c", id: x.id };
+  if (CAM.has(x.id) && !x.more) return { k: "c", id: x.id };
   const c = {}, p = x.photos[0];
   for (const field of LASTING) if (x[field]) c[field] = x[field];
-  if (p) c.photos = [{ small: p.small, far: p.far, early: p.early, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
+  if (p) c.photos = [{ small: p.small, far: p.far, early: p.early, brief: p.brief, register: p.register, credit: p.credit, page: p.page, scan: p.scan }];
   return { k: "c", id: x.id, c };
 }
 // The trees, camellias and finds of a playlist.
@@ -187,7 +187,7 @@ async function drawPlaylist() {
   }));
   box.replaceChildren(...parts);
   // Photographs of varieties that were added before the server had looked for them.
-  for (const c of things.filter(x => isCam(x) && x.wide && !x.photos.length)) {
+  for (const c of things.filter(x => isCam(x) && (x.wide || x.soon) && !x.photos.length)) {
     await askPhotos(c);
     if (shown !== "playlist" || openList !== l.id) return;
     if (!c.photos.length) continue;
@@ -199,7 +199,7 @@ async function drawPlaylist() {
 
 // Fills a playlist: in the guide and among the camellias, every tap adds or removes one.
 function fill(l, where) {
-  gather = l.id; whole(); camWords = ""; Object.assign(camFilter, { color: "", form: "", more: "" }); places.camellias = 0;
+  gather = l.id; whole(); camWords = ""; camReset(); places.camellias = 0;
   go(where);
 }
 function tick(b, on) {

@@ -16,8 +16,8 @@ def text(name):
 
 
 page = text("page.html").replace("/*TEXTS*/", text("texts.js")).replace("/*CAMELLIAS*/", "".join(map(text, ("camellia.js", "camfacts.js", "lists.js"))))
-login, trees, pictures, camellias = (text(name) for name in ("login.html", "trees.txt", "pictures.txt", "camellias.txt"))
-assert '"""' not in page + login + trees + pictures + camellias, "Triple quotes would end the Python string"
+login, trees, pictures, camellias, wild = (text(name) for name in ("login.html", "trees.txt", "pictures.txt", "camellias.txt", "species.txt"))
+assert '"""' not in page + login + trees + pictures + camellias + wild, "Triple quotes would end the Python string"
 icon = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()
 lines = "\n".join('    "%s"' % icon[i:i + 100] for i in range(0, len(icon), 100))
 
@@ -25,7 +25,7 @@ result = HERE / "tree_app.py"
 result.write_bytes((
     text("server.py")
     + "\n\n# --- The page ------------------------------------------------------------------\n\nICON = (\n"
-    + lines + '\n)\n\nPAGE = r"""' + page + '"""\n\nLOGIN = r"""' + login + '"""\n\nGUIDE = read_guide(r"""' + trees + '""", r"""' + pictures + '""")\n\nCAMELLIAS = read_camellias(r"""' + camellias + '""")\n'
+    + lines + '\n)\n\nPAGE = r"""' + page + '"""\n\nLOGIN = r"""' + login + '"""\n\nGUIDE = read_guide(r"""' + trees + '""", r"""' + pictures + '""")\n\nCAMELLIAS = read_camellias(r"""' + camellias + '""")\n\nWILD = read_wild(r"""' + wild + '""")\n'
     + '\n\nif __name__ == "__main__":\n    main()\n'
 ).encode("utf-8"))
 subprocess.run([sys.executable, str(result), "--check"], check=True)

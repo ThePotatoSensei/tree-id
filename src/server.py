@@ -564,13 +564,19 @@ def first_photos(slot):
     return [entry["files"][slot][0] for entry in ranked if entry["files"][slot]]
 
 
+def flower_files():
+    """The numbers of the pictures on Commons, for every camellia that has any."""
+    files = [[file for file in entry["files"] if isinstance(file, str)] for entry in [*WILD, *CAMELLIAS]]
+    return [numbers for numbers in files if numbers]
+
+
 def main_photos():
     """The first picture of every tree and camellia, for the lists. The most useful ones come first."""
-    camellias = [entry["files"][0] for entry in CAMELLIAS if entry["files"]]
+    camellias = [files[0] for files in flower_files()]
     main = [*first_photos("leaf"), *camellias, *first_photos("tree"), *first_photos("fruit"), *first_photos("bark")]
     if KEEP != WORK:                # on a disk there's room for the others too
         main += [n for entry in GUIDE.values() for files in entry["files"].values() for n in files[1:]]
-        main += [n for entry in CAMELLIAS for n in entry["files"][1:]]
+        main += [n for files in flower_files() for n in files[1:]]
     return list(dict.fromkeys(main))
 
 
@@ -644,7 +650,7 @@ def guide_photos():
     """What Commons says about the pictures of the guide. It's asked once a week, and the
     answers are kept in the temporary folder, so a restart doesn't ask it all again."""
     wanted = {number for entry in GUIDE.values() for files in entry["files"].values() for number in files}
-    wanted |= {number for entry in CAMELLIAS for number in entry["files"]}
+    wanted |= {number for files in flower_files() for number in files}
     notes, week = PHOTO_FOLDER / "about.json", 7 * 86400
     if not album["asked"]:
         try:
@@ -694,8 +700,8 @@ def guide_answer():
 
 # --- Camellias -------------------------------------------------------------------
 # 830 varieties come with the app: those with a free picture, and those in the Camellia Park of
-# Locarno. About 1,200 more are added as soon as the international register is loaded: the garden
-# varieties that it has a photograph of. All the others are found by searching.
+# Locarno. So do the wild species. All others, about 23,000, are added as soon as the international
+# register is loaded: for the list only their name, species and what the flower looks like.
 
 def read_camellias(text):
     fields = ("id", "name", "also", "from", "ja", "year", "land", "color", "second", "pattern", "form", "size",
@@ -709,26 +715,157 @@ def read_camellias(text):
     return camellias
 
 
+def read_wild(text):
+    """The wild species. Their pictures come from Commons, "12", and from iNaturalist, "12.jpg:by-nc:Name"."""
+    fields = ("name", "also", "color", "wide", "petals", "months", "scent", "tall", "high", "range", "en", "it", "files")
+    wild = []
+    for line in text.splitlines():
+        if line and line[0] != "#":
+            entry = dict(zip(fields, line.split("|"), strict=True))
+            files = [file for file in entry.pop("files").split(";") if file]
+            wild.append({"id": "w-" + entry["name"], **{k: v for k, v in entry.items() if v}, "from": entry["name"],
+                         "wild": 1, "form": "1", "files": [file.rstrip("~") if file.rstrip("~").isdigit() else wild_photo(file) for file in files]})
+            NO_FLOWER.update(file[:-1] for file in files if file[-1] == "~")
+    return wild
+
+
+def wild_photo(file):
+    number, _, rest = file.partition(".")
+    kind, licence, author = rest.split(":", 2)
+    leaves = {"scan": 1} if licence.endswith("~") else {}          # no flower to see: not for the quiz
+    licence = licence.rstrip("~")
+    base = "https://inaturalist-open-data.s3.amazonaws.com/photos/%s/%%s.%s" % (number, kind)
+    WILD_PICTURES.update({"i%s%s" % (number, size[0]): base % size for size in ("small", "medium", "large")})
+    return {"id": "i" + number, "small": "/flower/i%sm" % number, "medium": "/flower/i%sl" % number, "large": "/flower/i%sl" % number,
+            "far": base % "medium",
+            "credit": "%s, %s, iNaturalist" % (author, "CC0" if licence == "0" else "CC " + licence.upper()),
+            "page": "https://www.inaturalist.org/photos/" + number, **leaves}
+
+
+WILD_PICTURES, NO_FLOWER = {}, set()       # the second: numbers on Commons
+
+
 def camellia_answer():
     """The varieties in the list, compressed, and a mark that changes with them."""
     with album["lock"]:
         photos = guide_photos()
         if not album["camellias"]:
             rows = []
-            for entry in CAMELLIAS:
-                found = [dict(photos[n]) for n in entry["files"] if n in photos]
-                for photo in found if KEEP != WORK else found[:1] if found and entry["files"][0] in photos else []:
-                    photo["small"] = "/photo/" + photo["id"]
-                rows.append({**{k: v for k, v in entry.items() if v and k != "files"}, "photos": found})
-            plain = json.dumps(rows + register.more(), ensure_ascii=False, separators=(",", ":")).encode()
+            for entry in [*CAMELLIAS, *WILD]:
+                found = [dict(photos.get(file, {}) if isinstance(file, str) else file) for file in entry["files"]]
+                for photo in found if KEEP != WORK else found[:1]:
+                    if photo and "page" in photo and photo["id"] in photos:
+                        photo["small"] = "/photo/" + photo["id"]
+                for photo in found:
+                    if photo.get("id") in NO_FLOWER:
+                        photo["scan"] = 1
+                rows.append({**{k: v for k, v in entry.items() if v and k != "files"}, "photos": [photo for photo in found if photo]})
+            plain = json.dumps({"ours": rows, **register.table_of_others()}, ensure_ascii=False, separators=(",", ":")).encode()
             album["camellias"] = gzip.compress(plain, 7), '"%s"' % hashlib.sha256(plain).hexdigest()[:16]
         return album["camellias"]
+
+
+@lru_cache(1)
+def our_numbers():
+    return {entry["id"] for entry in CAMELLIAS}
 
 
 def simple(name):
     """Without accents, capitals, spaces and punctuation, so that a name is found however it's typed."""
     plain = unicodedata.normalize("NFD", name.casefold())
     return "".join(c for c in plain if c.isalnum())
+
+
+# Reads colour, form, size and season out of the register's English descriptions.
+FLOWER_COLORS = dict(pair.split(":") for pair in (
+    "black:d|dark red:d|deep red:d|blood red:d|blackish red:d|maroon:d|very dark red:d|dark crimson:d|rose red:r|rosy red:r"
+    "|pinkish red:r|pink red:r|purplish red:v|purple red:v|reddish purple:v|rose pink:p|rosy pink:p|reddish pink:p"
+    "|lavender pink:p|purplish pink:v|orchid pink:p|orchid:v|salmon:p|coral:p|peach:p|apricot:p|flesh:l|blush pink:l"
+    "|blush:l|pale pink:l|light pink:l|soft pink:l|shell pink:l|delicate pink:l|pinkish white:l|white tinged pink:l"
+    "|creamy white:w|cream white:w|pure white:w|ivory:w|yellowish white:y|yellow:y|primrose:y|cream:w|white:w|scarlet:r"
+    "|crimson:r|carmine:r|cherry pink:p|cherry red:r|cherry:r|cerise:r|vermilion:r|turkey red:r|orange red:r|red:r"
+    "|magenta:v|lavender:v|violet:v|mauve:v|lilac:v|purple:v|pink:p|rose:p|rosy:p").split("|"))
+
+
+def pattern(text, flags=re.I):
+    return re.compile(text, flags | re.ASCII)
+
+
+FLOWER = {
+    "source": pattern(r"^[^:]{0,220}?(?:p\.\s?\d+|\d{4}|pl\.\s?\d+)[^:]{0,80}:\s"),
+    "quoted": pattern(r"(^|[^A-Za-z])'[A-Z][^']*(?:'s [^']*)?'", 0),
+    "plate": pattern(r"colou?r (?:plate|photo)[^.]*\.?"),
+    "chart": pattern(r"R\.?H\.?S\.?[^.;,)]*[\d.]+[A-D]?", 0),
+    "parent": pattern(r"\b(?:seedling|cross|sport|mutation|mutant|hybrid|derived|raised)\s+(?:of|from|between)\s+[^,.;:]*"),
+    "person": pattern(r"(?:\b[A-Z][\w'-]+\s+)+[A-Z][\w'-]+", 0),
+    "rose": pattern(r"rose[\s-]+(?:form|double|shaped)"),
+    "formal": pattern(r"form(?:al)?[\s-]+double"),
+    "end": pattern(r"([.;])\s+"),
+    "others": pattern(r"\b(synonym|orthographic|sports?:|there is also|see also|also a variegated|different reading|erroneous)"),
+    "parts": pattern(r"(?:\b(?!with\b|and\b|has\b|have\b)[\w-]+\s+){0,3}\b(?:stamens?|filaments?|anthers?|leaves|leaf|foliage|growth"
+                     r"|buds?|style|pistil|stem|petaloids?|calyx|sepals?|veins?|veining|bark|bush|berr\w+)\b"
+                     r"(?:\s+(?:is|are|with|of|have|has|and)\s+(?:[\w-]+[\s,]*){0,4})?"),
+    "color": pattern(r"\b(" + "|".join(name.replace(" ", r"[\s-]+") for name in FLOWER_COLORS) + r")\b"),
+    "pale": pattern(r"\b(pale|light|soft|delicate|faint\w*|blush)[\s,-]+(\w+[\s-]+)?$"),
+    "deep": pattern(r"\b(dark|deep|black\w*)[\s,-]+(\w+[\s-]+)?$"),
+    "striped": pattern(r"\b(strip|streak|fleck|speckl|dash|lined|pencil)"),
+    "edged": pattern(r"\b(border|margin|edge|picotee|rim|fring)\w*\s+(?:\w+\s+){0,2}(?:in |of |with )?"
+                     r"(?:white|pink|red|rose|deep|pale|dark|crimson)|(?:white|pink|red|rose)\s+(?:border|margin|edge|picotee|rim)"),
+    "blotched": pattern(r"\b(blotch|splash|marbl|spott|moir|mottl)|variegated (?:with |by )?(?:white|red|pink|rose)"
+                        r"|(?:white|red|pink|rose) variegat"),
+    "wide": pattern(r"(\d+(?:[.,]\d+)?)(?:\s*(?:cm)?\s*(?:-|\u2013|to|~)\s*(\d+(?:[.,]\d+)?))?\s*cm\.?\s*(?:in\s+)?"
+                    r"(?:diameter|across|dia\b|diam|wide|in width|x\s*\d+(?:[.,]\d+)?\s*cm\.?\s*(?:deep|in depth|high))"),
+    "size": pattern(r"\b(very large|large|medium|small|miniature)\b(?:\s*(?:to|-)\s*(?:very )?\w+)?[\s,-]*(?:sized?|flower\w*|bloom\w*"
+                    r"|FORMAL|ROSEFORM|semi|single|double|peony|anemone"
+                    r"|(?:\w+[\s,]+){0,3}(?:pink|red|white|rose|crimson|scarlet|flower|bloom)\w*)"),
+    "season": pattern(r"\b(very early|early|mid[\s-]*season|late|very late)\b(?:\s*(?:to|-|and)\s*(?:the\s+)?"
+                      r"(very late|late|mid[\s-]*season|early))?"),
+    "scent": pattern(r"\b(fragran|scent|perfum)"),
+    "noscent": pattern(r"(?:no|not|without|lacks?|slight\w*|faint\w*)\s+(?:\w+\s+)?(?:fragran|scent|perfum)|unscented"),
+}
+FLOWER_FORMS = [(pattern(r"\b(?:" + words + ")"), form) for words, form in (
+    ("FORMAL|imbricat", "f"), ("ROSEFORM", "r"), (r"incomplete[\s-]+double|semi[\s-]*double", "s"),
+    (r"paeony|peony|paeoni\w*|informal double|elegans form", "p"), (r"anemon\w*", "a"), ("single", "1"),
+    ("tubular|trumpet|wabisuke", "1"), ("double", "d"))]
+
+
+def flower_facts(text, name):
+    """Colour, second colour, pattern, form, size, season (two places) and scent, one letter each or "-"."""
+    look = FLOWER
+    text = " " + " ".join(re.sub("[\u2018\u2019\u00b4`]", "'", text).split())
+    text = look["source"].sub(" ", text, count=1)
+    text = look["chart"].sub(" ", look["plate"].sub(" ", look["quoted"].sub(r"\1 X ", text)))
+    text = look["person"].sub(" X ", look["parent"].sub(" # ", text))
+    text = look["formal"].sub("FORMAL", look["rose"].sub("ROSEFORM", text))
+    parts = [part for part in look["end"].sub("\\1\n", text).split("\n") if not look["others"].search(part)]
+    body = " ".join(look["parts"].sub(" # ", part) for part in parts)
+    colors = []
+    for found in look["color"].finditer(body):
+        color, before = FLOWER_COLORS[re.sub(r"[\s-]+", " ", found[1].lower())], body[max(0, found.start() - 24):found.start()]
+        if color == "p" and look["pale"].search(before):
+            color = "l"
+        if color == "r" and look["deep"].search(before):
+            color = "d"
+        if not colors or colors[-1] != color:
+            colors.append(color)
+        if len(colors) > 3:
+            break
+    kind = "s" if look["striped"].search(body) else "e" if look["edged"].search(body) else \
+        "b" if look["blotched"].search(body) or "variegat" in name.lower() else ""
+    forms = [(found.start(), n, form) for n, (words, form) in enumerate(FLOWER_FORMS) if (found := words.search(body))]
+    size, wide = "", look["wide"].search(text)
+    if wide and not re.search("leaf|leaves", text[max(0, wide.start() - 45):wide.start()], re.I):
+        across = [float(number.replace(",", ".")) for number in wide.groups() if number]
+        across = sum(across) / len(across)
+        size = next((letter for limit, letter in ((6, "m"), (7.5, "s"), (10, "M"), (12.5, "L"), (25, "V")) if across < limit), "")
+    if not size and (found := look["size"].search(body)):
+        size = {"very large": "V", "large": "L", "medium": "M", "small": "s", "miniature": "m"}[found[1].lower()]
+    when = look["season"].search(" ".join(part for part in parts if re.search("bloom|flower|season", part, re.I)))
+    season = "".join(dict.fromkeys("e" if "early" in word.lower() else "l" if "late" in word.lower() else "m"
+                                   for word in when.groups() if word)) if when else ""
+    scent = look["scent"].search(body) and not look["noscent"].search(body)
+    return "".join(letter or "-" for letter in (colors[0] if colors else "", colors[1] if kind and len(colors) > 1 else "", kind,
+                                                min(forms)[2] if forms else "", size, season[:1], season[1:], "y" if scent else ""))
 
 
 class Register:
@@ -758,15 +895,25 @@ class Register:
         self.places = {row[0]: place for place, row in enumerate(rows)}
         self.names, self.rows = names, rows
         album["camellias"] = None
-        ours = {entry["id"] for entry in CAMELLIAS}
-        self.others = [{k: v for k, v in zip(self.FIELDS, row) if v} for row in rows
-                       if row[10] and "Ornamental" in row[9] and row[0] not in ours]
-        flowers.enlist([(row["id"], row["name"]) for row in self.others])
+        # The website has photographs of most varieties from China and Japan, but of few others.
+        flowers.likely = {row[0] for row in rows if row[6] in ("China", "Japan")}
         flowers.learn((row[0], row[10]) for row in rows if row[10])
+        flowers.enlist([(row[0], row[1]) for row in rows])
 
-    def more(self):
-        """The garden varieties with a photograph that don't come with the app."""
-        return self.others
+    def describe(self, facts=None):
+        """What each flower looks like. That takes a few seconds, so it's done once and kept."""
+        ours = our_numbers()
+        facts = facts or [flower_facts(row[4], row[1]) for row in self.rows]
+        self.others = [(row, fact) for row, fact in zip(self.rows, facts) if row[0] not in ours]
+        album["camellias"] = None
+        return facts
+
+    def table_of_others(self):
+        """The varieties that don't come with the app, short enough for a phone: number, name,
+        place in the list of species, and what the flower looks like."""
+        kinds = list(dict.fromkeys(row[2] for row, _ in self.others))
+        places = {kind: str(place) for place, kind in enumerate(kinds)}
+        return {"kinds": kinds, "others": "\n".join("\t".join((row[0], row[1], places[row[2]], fact)) for row, fact in self.others)}
 
     def load(self):
         """Runs in the background after every start."""
@@ -774,7 +921,8 @@ class Register:
         for wait in (0, 60, 600, 3600, 6 * 3600):
             time.sleep(wait)
             try:
-                self.read(*json.loads(gzip.decompress(kept.read_bytes())))
+                texts = json.loads(gzip.decompress(kept.read_bytes()))
+                self.read(*texts[:2])
                 break
             except (OSError, EOFError, ValueError, zlib.error):
                 pass
@@ -794,6 +942,21 @@ class Register:
             self.keep(kept, texts)
             break
         if self.rows:
+            notes, code = KEEP / "tree-id-flowerfacts.json", hashlib.sha256(json.dumps(
+                [3, FLOWER_COLORS, [part.pattern for part in FLOWER.values()]]).encode()).hexdigest()
+            try:
+                facts = json.loads(notes.read_text("utf-8"))
+                facts = facts["facts"] if facts["code"] == code and len(facts["facts"]) == len(self.rows) else None
+            except (OSError, ValueError, KeyError, TypeError):
+                facts = None
+            if facts:
+                self.describe(facts)
+            else:
+                facts = self.describe()
+                try:
+                    notes.write_text(json.dumps({"code": code, "facts": facts}), "utf-8")
+                except OSError:
+                    pass
             print("The register of camellias is ready: %d varieties." % len(self.rows))
 
     def keep(self, path, texts):
@@ -823,7 +986,7 @@ class Register:
                     if place not in found or rank < found[place][0]:
                         found[place] = rank, also
         best = sorted(found, key=lambda place: found[place][0])
-        return {"all": len(self.rows), "found": len(best), "rows": [self.entry(place, found[place][1]) for place in best[:limit]]}
+        return {"all": len(self.rows), "found": len(best), "rows": [[self.rows[place][0], found[place][1]] for place in best[:limit]]}
 
 
 register = Register()
@@ -841,7 +1004,7 @@ FLOWER_PAUSE = float(os.environ.get("TREE_ID_FLOWER_PAUSE") or 1.0)     # second
 class Flowers:
     ADDRESS = r"https://file\d*\.iflora\.cn/Upload/[\w/-]+\.(?:jpe?g|png)"
     SCAN = re.compile(r"^book\b|^\d{4}_|journal|iconograph|catalogue|yearbook|\b1[5-8]\d\d\b", re.I)
-    KEEP = 60 * 86400           # seconds until a variety is looked up again
+    KEEP = 180 * 86400          # seconds until a variety is looked up again
     # The register's file of 2020 has a photograph for 1,446 varieties, at addresses that moved since.
     MOVED = {"dna.iflora.cn:10001": 4, "dna.iflora.cn:10000": 3, "o2i.kib.ac.cn:10001": 2, "o2i.kib.ac.cn:10000": 1}
 
@@ -854,6 +1017,8 @@ class Flowers:
         self.early = {}                     # variety -> address in the register's file, without the name of its author
         self.where, self.bad = {}, set()    # name of a picture's file -> its address; those that aren't there any more
         self.loading = threading.BoundedSemaphore(6)
+        self.here = None                    # names of the pictures in our folder
+        self.likely = set()                 # varieties that probably have a photograph
 
     @classmethod
     def read(cls, answer, most=4):
@@ -887,12 +1052,36 @@ class Flowers:
         self.where[self.file(address)] = address
         return "/flower/" + self.file(address)
 
+    @staticmethod
+    def credit(by):
+        return re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
+
+    def first(self, variety, start=""):
+        """The best photograph of a variety, as (name, address, by), or None. With the start of a
+        name it's that one, if it's still there."""
+        early = self.early.get(variety)
+        found = [(self.file(address), address, by) for _, address, by in self.known.get(variety, (0, []))[1]]
+        found = [photo for photo in found or ([(self.file(early), early, None)] if early else []) if photo[0] not in self.bad]
+        return next((photo for photo in found if photo[0].startswith(start)), found[0] if found else None)
+
+    def brief(self, variety):
+        """The same for the list: start of the name, author, and 1 if the author isn't known yet, or 2 for a page of a book."""
+        photo = self.first(variety)
+        if photo:
+            name, _, by = photo
+            return [name[:4], self.credit(by or ""), 1 if by is None else 2 if self.SCAN.search(by) else 0]
+
+    def rank(self, item):
+        """Who is looked up first: those that come with the app, those whose author is missing, those that
+        probably have a photograph, and then all others."""
+        return 0 if item[0] in our_numbers() else 1 if item[0] in self.early else 2 if item[0] in self.likely else 3
+
     def photos(self, variety):
         """What the page needs to show them. "far" is where the register has it."""
         found = []
         for number, address, by in self.known.get(variety, (0, []))[1]:
             scan = {"scan": 1} if self.SCAN.search(by) else {}
-            by = re.sub(r"^(\d{4})_\s*(.+)$", r"\2, \1", re.sub(r"^book\s*[:\uff1a]\s*", "", by, flags=re.I))
+            by = self.credit(by)
             large = self.large.get(number)
             found.append({"small": self.place(address), "far": address, "register": number, "credit": by,
                           "page": FLOWERS_URL + "/Photos/Detail?id=" + number, **scan,
@@ -909,15 +1098,15 @@ class Flowers:
             if old and old[1] in self.MOVED:
                 self.early[variety] = "https://file%d.iflora.cn%s" % (self.MOVED[old[1]], old[2])
                 self.place(self.early[variety])
-        with self.bell:                     # those without any picture are looked up first
-            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
+        with self.bell:
+            self.todo = deque(sorted(self.todo, key=self.rank))
 
     def picture(self, name):
         """The bytes of a picture, from our folder or else from the register, or None."""
         path = FLOWER_FOLDER / (name + ".jpg")
         if path.is_file():
             return path.read_bytes()
-        address = self.where.get(name)
+        address = self.where.get(name) or WILD_PICTURES.get(name)
         if not address or name in self.bad:
             return None
         with self.loading:
@@ -943,33 +1132,48 @@ class Flowers:
                 half = path.with_suffix(".%s" % uuid.uuid4().hex[:8])
                 half.write_bytes(data)
                 half.replace(path)
+                self.stored().add(name)
         except OSError:
             pass
         return data
 
+    def stored(self):
+        """The names of the pictures in our folder."""
+        if self.here is None:
+            self.here = {path.stem for path in FLOWER_FOLDER.glob("*.jpg")} if FLOWER_FOLDER.is_dir() else set()
+        return self.here
+
     def listed(self):
         """The varieties of the list without a free picture."""
-        return [entry["id"] for entry in CAMELLIAS if not entry["files"]] + [row["id"] for row in register.more()]
+        return [entry["id"] for entry in CAMELLIAS if not entry["files"]] + [row[0] for row, _ in register.others]
+
+    def wanted(self):
+        """The names of all pictures in the list, with the address of each."""
+        names = {name: address for name, address in WILD_PICTURES.items() if name.endswith("m")}
+        for photo in map(self.first, self.listed()):
+            if photo:
+                names[photo[0]] = photo[1]
+        return names
 
     def ready(self):
-        """How many of them have their picture here, and how many could."""
-        names = {self.file(photos[0]["far"]) for photos in map(self.photos, self.listed()) if photos}
-        here = {path.stem for path in FLOWER_FOLDER.glob("*.jpg")} if FLOWER_FOLDER.is_dir() else set()
-        return [len(names & here), len(names)]
+        """How many of them are here, and how many could be."""
+        names = self.wanted()
+        return [len(names.keys() & self.stored()), len(names)]
 
     def collect(self):
         """Runs in the background after every start, and gets the first picture of every variety."""
-        refused = 0
+        refused, rest = {}, {}              # for each website: failures in a row, and until when it's left alone
         while True:
-            for variety in self.listed():
-                photos = self.photos(variety)
-                name = self.file(photos[0]["far"]) if photos else ""
-                if name and not (FLOWER_FOLDER / (name + ".jpg")).is_file():
+            for name, address in self.wanted().items():
+                self.where.setdefault(name, address)
+                site = urllib.parse.urlsplit(address).hostname.split(".", 1)[1]
+                if name not in self.stored() and name not in self.bad and time.monotonic() > rest.get(site, 0):
                     if shutil.disk_usage(KEEP).free < KEEP_FREE * 1.1:
                         return print("No room for more pictures of camellias. The others are fetched when they're needed.")
-                    refused = 0 if self.picture(name) or name in self.bad else refused + 1
-                    # When the register doesn't answer, it's left alone for a while.
-                    time.sleep(FLOWER_PAUSE if refused < 5 else min(60 * 2 ** (refused - 5), 3600))
+                    refused[site] = 0 if self.picture(name) or name in self.bad else refused.get(site, 0) + 1
+                    if refused[site] >= 5:
+                        rest[site] = time.monotonic() + min(60 * 2 ** (refused[site] - 5), 3600)
+                    time.sleep(FLOWER_PAUSE)
             time.sleep(30)
 
     def visit(self, path, **query):
@@ -1003,7 +1207,7 @@ class Flowers:
                 self.work(kind, key, name)
                 self.failures = 0
                 self.new += 1
-                self.save(20)
+                self.save(20 if len(self.known) < 3000 else 100)
             except (OSError, ValueError, KeyError, TypeError) as err:
                 self.failures += 1
                 self.rest = time.monotonic() + min(60 * 4 ** (self.failures - 1), 6 * 3600)
@@ -1048,7 +1252,7 @@ class Flowers:
         with self.bell:
             waiting = {key for key, _ in self.todo}
             self.todo.extend(item for item in varieties if item[0] not in self.known and item[0] not in waiting)
-            self.todo = deque(sorted(self.todo, key=lambda item: item[0] in self.early))
+            self.todo = deque(sorted(self.todo, key=self.rank))
             self.bell.notify()
 
     def prefer(self, keys):
@@ -1066,10 +1270,10 @@ class Flowers:
             ids = [key for key, _ in known[int(at):]]
         else:
             ids = list(dict.fromkeys(self.listed() + [key for key, _ in known]))
-        photos = {key: self.photos(key)[:1] for key in ids}
-        return {"since": "%s.%d" % (mark, len(known)), "left": len(self.todo), "all": len(CAMELLIAS) + len(register.more()),
+        photos = {key: self.brief(key) for key in ids}
+        return {"since": "%s.%d" % (mark, len(known)), "left": len(self.todo), "all": len(CAMELLIAS) + len(WILD) + len(register.others),
                 "none": [key for key, found in photos.items() if not found and key in self.known],
-                "photos": {key: found[0] for key, found in photos.items() if found}}
+                "photos": {key: found for key, found in photos.items() if found}}
 
     def save(self, enough):
         if self.new < enough:
@@ -1477,10 +1681,13 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in {**extra, **({"Set-Cookie": cookie} if cookie else {})}.items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError):     # the phone went on to something else
+            self.close_connection = True
 
     def send_json(self, status, value):
-        self.send(status, json.dumps(value).encode(), "application/json")
+        self.send(status, json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(), "application/json")
 
     def send_kept(self, content, mark):
         """Something big that the browser keeps and only checks again."""
@@ -1523,8 +1730,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, data, "image/jpeg", keep="private, max-age=7776000, immutable")
             else:
                 self.send(503, b"Try again", "text/plain")
-        elif re.fullmatch(r"/flower/[0-9a-f-]{36}l?", path):
-            data = flowers.picture(path[8:])
+        elif re.fullmatch(r"/flower/([0-9a-f-]{36}l?|i\d{1,12}[ml]|c\d{1,8}-[\w-]{4})", path):
+            name = path[8:]
+            if name[0] == "c" and len(name) < 20:       # the first one of a variety
+                photo = flowers.first(*name[1:].split("-", 1))
+                name = photo[0] if photo else ""
+                if photo:
+                    flowers.where[name] = photo[1]
+            data = flowers.picture(name) if name else None
             if data:
                 self.send(200, data, picture_type(data), keep="private, max-age=7776000, immutable")
             else:
@@ -1698,7 +1911,11 @@ def self_check():
     book = Register()
     book.read("\t".join(book.COLUMNS) + "\n7\tT\u014djitsu-no-yuki\tC. japonica\t\tWhite.\t1900\tJapan\tno\tSnow\tFor Ornamental\tx",
               "Synonym\tCultivarEpithet\nLe\u00f3n's\tT\u014djitsu-no-yuki")
-    assert book.find("tojitsu no")["rows"][0]["id"] == "7" and book.find("leons")["rows"][0]["also"] and book.more()[0]["mean"] == "Snow"
+    book.describe()
+    assert book.find("tojitsu no")["rows"][0][0] == "7" and book.find("leons")["rows"][0][1] and book.entry(0)["mean"] == "Snow"
+    assert book.table_of_others() == {"kinds": ["C. japonica"], "others": "7\tT\u014djitsu-no-yuki\t0\tw-------"}
+    assert flower_facts("Large, deep red, blotched white, peony form flowers, 10 cm across. Blooms early to late.", "X") == "dwbpLel-"
+    assert len(WILD) > 110 and sum(1 for entry in WILD if entry["files"]) > 70
     photo = lambda n, by, first=False: {"Id": "%036d" % n, "ImageUrl": "https://file1.iflora.cn/Upload/2021/1/20/T/a-%d.JPG" % n,
                                        "CopyRight": by, "IsDefaultPhoto": first}
     best = Flowers.read({"data": [photo(1, "Book: 2007_X", True), photo(2, "Ren&#233; Y"), photo(3, "Ren&#233; Y"), photo(4, "Z")]})
